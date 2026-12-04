@@ -44,6 +44,46 @@ locals {
   # a VPC without outbound DNS. Traefik accepts the Stream Manager public IP as a host,
   # it is in the router rules together with TRAEFIK_HOST.
   stream_proxy_sm_url = "${local.stream_manager_ssl == "none" ? "http" : "https"}://${local.stream_manager_ssh_ip}"
+
+  # Base image for all instances, image_id overrides the lookup of image_type
+  image_cis     = var.image_type == "cis_ubuntu"
+  base_image_id = var.image_id != "" ? var.image_id : local.image_cis ? data.aws_ami.latest_cis_ubuntu[0].id : data.aws_ami.latest_ubuntu[0].id
+
+  # Host nftables firewall (CIS image): the same ports as the instance security group,
+  # as "protocol:port" or "protocol:from-to" for r5p_config_nftables.sh. Source CIDRs stay in the security group.
+  # Red5 Pro servers (standalone, node image) always get the default Red5 Pro ports (nftables_red5pro_ports).
+  nft_protocols = { "tcp" = "tcp", "6" = "tcp", "udp" = "udp", "17" = "udp", "-1" = "all" }
+  nft_ports_standalone = join(",", distinct(concat(var.nftables_red5pro_ports, [
+    for rule in var.security_group_standalone_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])))
+  nft_ports_stream_manager = join(",", [
+    for rule in concat(var.security_group_stream_manager_ingress, local.stream_proxy_enable ? var.security_group_stream_proxy_ingress : []) : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])
+  nft_ports_node = join(",", distinct(concat(var.nftables_red5pro_ports, [
+    for rule in var.security_group_node_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])))
+  nft_ports_kafka = join(",", [
+    for rule in var.security_group_kafka_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])
+  # RabbitMQ: AMQP and the cluster ports are added by the module outside of security_group_rabbitmq_ingress
+  nft_ports_rabbitmq = join(",", concat(
+    [
+      for rule in var.security_group_rabbitmq_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+      if contains(keys(local.nft_protocols), lower(rule.protocol))
+    ],
+    ["tcp:5672"],
+    local.rabbitmq_node_count > 1 ? ["tcp:4369", "tcp:25672", "tcp:35672-35682"] : []
+  ))
+
+  # AWS SSM: one instance profile for the standalone, Kafka, RabbitMQ and node image instances.
+  # The Stream Manager keeps its own profile, the SSM policy is attached to its role.
+  ssm_instance_profile_needed = var.ssm_agent_enable && (local.standalone || local.kafka_standalone_instance || local.rabbitmq_create || (local.cluster_or_autoscale && var.node_image_create))
+  ssm_instance_profile_create = local.ssm_instance_profile_needed && var.ssm_iam_instance_profile_existing == ""
+  ssm_instance_profile        = var.ssm_agent_enable ? var.ssm_iam_instance_profile_existing != "" ? var.ssm_iam_instance_profile_existing : local.ssm_instance_profile_create ? aws_iam_instance_profile.ssm_profile[0].name : null : null
 }
 
 ################################################################################
@@ -133,6 +173,7 @@ data "aws_key_pair" "ssh_key_pair" {
 
 # Get information about AWS image ID with Ubuntu
 data "aws_ami" "latest_ubuntu" {
+  count       = var.image_id == "" && !local.image_cis ? 1 : 0
   most_recent = true
   owners      = ["099720109477"] # Canonical
   filter {
@@ -144,6 +185,27 @@ data "aws_ami" "latest_ubuntu" {
     values = ["hvm"]
   }
 }
+
+# Get information about AWS image ID with CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace)
+data "aws_ami" "latest_cis_ubuntu" {
+  count       = var.image_id == "" && local.image_cis ? 1 : 0
+  most_recent = true
+  owners      = ["aws-marketplace"]
+  filter {
+    name   = "name"
+    values = [var.image_cis_name_filter]
+  }
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
+  }
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+data "aws_partition" "current" {}
 
 ################################################################################
 # VPC - Check existing
@@ -667,11 +729,12 @@ resource "random_password" "ssl_password_red5pro_standalone" {
 # Red5 Pro standalone server instance (AWS EC2)
 resource "aws_instance" "red5pro_standalone" {
   count                  = local.standalone ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.standalone_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_standalone_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.standalone_volume_size
@@ -723,8 +786,16 @@ resource "aws_instance" "red5pro_standalone" {
       "export NODE_CLOUDSTORAGE_POSTPROCESSOR_ENABLE='${var.standalone_red5pro_cloudstorage_postprocessor_enable}'",
       "export NODE_CLOUDSTORAGE_AWS_BUCKET_ACL_POLICY='${var.standalone_red5pro_cloudstorage_aws_bucket_acl_policy}'",
       "export NODE_STREAM_AUTO_RECORD_ENABLE='${var.standalone_red5pro_stream_auto_record_enable}'",
+      "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_standalone}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node_apps_plugins.sh",
       "export COTURN_ENABLE='${var.standalone_red5pro_coturn_enable}'",
@@ -885,11 +956,12 @@ resource "tls_locally_signed_cert" "kafka_server_cert" {
 
 resource "aws_instance" "red5pro_kafka" {
   count                  = local.kafka_standalone_instance ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.kafka_standalone_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_kafka_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.kafka_standalone_volume_size
@@ -932,6 +1004,13 @@ resource "null_resource" "red5pro_kafka" {
       "export KAFKA_CLUSTER_ID='${random_id.kafka_cluster_id[0].b64_std}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_kafka}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_kafka_install.sh",
     ]
   }
@@ -959,11 +1038,12 @@ resource "random_password" "rabbitmq_erlang_cookie" {
 
 resource "aws_instance" "red5pro_rabbitmq" {
   count                  = local.rabbitmq_node_count
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.rabbitmq_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, count.index)
   vpc_security_group_ids = [aws_security_group.red5pro_rabbitmq_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.rabbitmq_volume_size
@@ -1003,6 +1083,13 @@ resource "null_resource" "red5pro_rabbitmq" {
       "export RMQ_NODE_IPS='${join(",", aws_instance.red5pro_rabbitmq[*].private_ip)}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_rabbitmq}'",
+      "export NFT_DOCKER='true'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_rabbitmq_install.sh",
     ]
   }
@@ -1129,6 +1216,52 @@ resource "aws_iam_instance_profile" "stream_manager_terraform_profile" {
 }
 
 ################################################################################
+# AWS Systems Manager (SSM) - IAM
+################################################################################
+
+# SSM access for the Stream Manager, attached to its existing role
+resource "aws_iam_role_policy_attachment" "stream_manager_ssm_policy_attachment" {
+  count      = local.cluster_or_autoscale && var.ssm_agent_enable ? 1 : 0
+  role       = aws_iam_role.stream_manager_terraform_role[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+# SSM role and instance profile for the standalone, Kafka, RabbitMQ and node image instances
+resource "aws_iam_role" "ssm_role" {
+  count = local.ssm_instance_profile_create ? 1 : 0
+  name  = "${var.name}-ssm-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = merge({ "Name" = "${var.name}-ssm-role" }, var.tags)
+}
+
+resource "aws_iam_role_policy_attachment" "ssm_policy_attachment" {
+  count      = local.ssm_instance_profile_create ? 1 : 0
+  role       = aws_iam_role.ssm_role[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "ssm_profile" {
+  count = local.ssm_instance_profile_create ? 1 : 0
+  name  = "${var.name}-ssm-profile"
+  role  = aws_iam_role.ssm_role[0].name
+
+  tags = merge({ "Name" = "${var.name}-ssm-profile" }, var.tags)
+}
+
+################################################################################
 # Stream manager 2.0 - (AWS EC2 instance)
 ################################################################################
 
@@ -1165,7 +1298,7 @@ resource "random_id" "node_image_suffix" {
 # Stream Manager instance 
 resource "aws_instance" "red5pro_sm" {
   count                  = local.cluster || local.autoscale ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.stream_manager_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
@@ -1276,6 +1409,13 @@ resource "null_resource" "red5pro_sm" {
       "export CONTAINER_REGISTRY_PASSWORD='${var.stream_manager_container_registry_password}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_stream_manager}'",
+      "export NFT_DOCKER='true'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_sm2_aws.sh",
     ]
   }
@@ -1470,11 +1610,12 @@ resource "aws_autoscaling_attachment" "red5pro_sm_aa" {
 # Node instance for AMI (AWS EC2)
 resource "aws_instance" "red5pro_node" {
   count                  = local.cluster_or_autoscale && var.node_image_create ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.node_image_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_images_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.node_image_volume_size
@@ -1503,8 +1644,17 @@ resource "aws_instance" "red5pro_node" {
       "export LICENSE_KEY='${var.red5pro_license_key}'",
       "export NODE_API_ENABLE='${var.red5pro_api_enable}'",
       "export NODE_API_KEY='${var.red5pro_api_key}'",
+      "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      # Rules for the ports of the node security group, baked into the node image
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_node}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node.sh",
     ]

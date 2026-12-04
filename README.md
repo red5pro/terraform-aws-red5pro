@@ -75,10 +75,53 @@ This is a reusable Terraform module that provisions infrastructure on [Amazon Cl
 - Minimum AWS permissions this module may require (depending on selected features):
   - VPC, Subnets, Route Tables, Internet Gateways
   - EC2 Instances, AMIs, Security Groups, Key Pairs, EBS Volumes/Snapshots, Placement Groups
-  - IAM to create and attach Role/Policy for Stream Manager (instance profile)
+  - IAM to create and attach Role/Policy for Stream Manager (instance profile), and the SSM instance profile with `ssm_agent_enable`
   - Autoscaling (if autoscale features are enabled)
   - Elastic Load Balancing and ACM (if HTTPS/ALB is enabled)
   - Route53 (if DNS automation is enabled)
+
+## Base image, CIS hardening, SSM agent and landing page
+
+### Base image (`image_type`, `image_id`)
+
+All instances (standalone server, Stream Manager, Kafka, RabbitMQ and the node image instance) use the same base image:
+
+- `image_type = "ubuntu"` (default) - the newest Canonical Ubuntu image for `ubuntu_version`.
+- `image_type = "cis_ubuntu"` - the newest **CIS Hardened Image Level 1 on Ubuntu Linux Server 22.04 LTS** from the AWS Marketplace, matched by `image_cis_name_filter`. The AWS account must be subscribed to the Marketplace product before deployment, otherwise instance creation fails.
+- `image_id = "ami-..."` - use this AMI instead of the lookup, for example to pin a tested CIS image version. `image_type` still selects the host configuration, so set `image_type = "cis_ubuntu"` together with a CIS `image_id`.
+
+The resolved AMI is in the `base_image_id` output. Existing instances are not replaced when a newer image is published (`ignore_changes = [ami]`).
+
+The autoscaling node image (cluster, autoscale) and the Stream Manager image (autoscale) are built from the selected base image, so the nodes and Stream Managers launched by autoscaling run on it too.
+
+### Host firewall on CIS images (nftables)
+
+The CIS image runs nftables with a default drop policy. With `image_type = "cis_ubuntu"`, `r5p_config_nftables.sh` opens the ports of each instance's security group in the host firewall:
+
+| Instance | Ports |
+|---|---|
+| Standalone | `nftables_red5pro_ports`, plus `security_group_standalone_ingress` |
+| Stream Manager | `security_group_stream_manager_ingress`, plus `security_group_stream_proxy_ingress` with `stream_proxy_enable` |
+| Node image (all autoscaling nodes) | `nftables_red5pro_ports`, plus `security_group_node_ingress` |
+| Kafka | `security_group_kafka_ingress` |
+| RabbitMQ | `security_group_rabbitmq_ingress`, AMQP `5672` and the cluster ports with `rabbitmq_mode = "cluster"` |
+
+`nftables_red5pro_ports` holds the default Red5 Pro ports: TCP 80, 443, 1935 (RTMP), 3478 (TURN/STUN), 5080, 8554 (RTSP) and UDP 3478, 40000-65535 (WebRTC). Override it to change them. Format: `protocol:port` or `protocol:from-to`.
+
+Source CIDRs are enforced by the security group only. The rules are written to `/etc/nftables.d/red5pro.nft` and included from `/etc/nftables.conf`, so they survive reboots and are part of the node image. On Docker hosts (Stream Manager, RabbitMQ) the Docker bridge networks are also accepted in the `forward` chain and `net.ipv4.ip_forward = 1` is set, which Docker requires and the CIS benchmark disables.
+
+### AWS SSM agent (`ssm_agent_enable`)
+
+With `ssm_agent_enable = true` the SSM agent is installed and started on every instance, and the `AmazonSSMManagedInstanceCore` policy is attached:
+
+- Stream Manager: to its existing role.
+- Standalone, Kafka, RabbitMQ and node image instances: to a new `<name>-ssm-profile` instance profile, or set `ssm_iam_instance_profile_existing` to use your own.
+
+Autoscaling nodes launched by the Stream Manager have the agent from the node image, but their instance profile is set by the Stream Manager, not by this module.
+
+### Default landing page (`red5pro_landing_page_hide`)
+
+With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
 
 ## This module supports three variants of Red5 Pro deployments
 
@@ -101,6 +144,7 @@ In the following example, Terraform module will automates the infrastructure pro
 - Security list
 - Security group for Standalone Red5 Pro server
 - SSH key pair (use existing or create a new one)
+- IAM role and instance profile for the AWS SSM agent (only with `ssm_agent_enable = true` and empty `ssm_iam_instance_profile_existing`)
 - Standalone Red5 Pro server instance
 - SSL certificate for Standalone Red5 Pro server instance. Options:
   - `none` - Red5 Pro server without HTTPS and SSL certificate. Only HTTP on port `5080`
@@ -192,6 +236,12 @@ module "red5pro" {
   standalone_red5pro_efs_mount_point                     = "/usr/local/red5pro/webapps/live/streams" # EFS mount point
   standalone_red5pro_brew_mixer_enable                   = false                                     # true - enable Red5 Pro server brew mixer, false - disable Red5 Pro server brew mixer
 
+  # Base image and hardening configuration
+  image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
+  ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
+  red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
     Terraform   = "true"
@@ -223,6 +273,7 @@ Set **`stream_manager_public_hostname`** to the DNS name clients use for Stream 
     - Security group for RabbitMQ (optional)
     - Security group for Red5 Pro (SM2.0) Autoscaling nodes
 - SSH key pair (use existing or create a new one)
+- IAM role and instance profile for the AWS SSM agent (only with `ssm_agent_enable = true` and empty `ssm_iam_instance_profile_existing`)
 - Standalone Kafka instance (optional).
 - RabbitMQ in Docker (optional): one instance (`rabbitmq_mode = "single"`) or a 3 node RabbitMQ cluster (`rabbitmq_mode = "cluster"`). AMQP port `5672` is open only for the VPC CIDR, nodes connect to the private IPs.
 - Stream Manager 2.0 instance. Optionally include a Kafka server on the same instance.
@@ -357,6 +408,12 @@ module "red5pro" {
   node_group_relays_instance_type      = "t3.medium" # Instance type for Relays
   node_group_relays_volume_size        = 16          # Volume size for Relays
 
+  # Base image and hardening configuration
+  image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
+  ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
+  red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
     Terraform   = "true"
@@ -388,6 +445,7 @@ Set **`stream_manager_public_hostname`** to the DNS name clients use (e.g. `sm.e
     - Security group for RabbitMQ (optional)
     - Security group for Red5 Pro (SM2.0) Autoscaling nodes
 - SSH key pair (use existing or create a new one)
+- IAM role and instance profile for the AWS SSM agent (only with `ssm_agent_enable = true` and empty `ssm_iam_instance_profile_existing`)
 - Standalone Kafka instance
 - RabbitMQ in Docker (optional): one instance (`rabbitmq_mode = "single"`) or a 3 node RabbitMQ cluster (`rabbitmq_mode = "cluster"`). AMQP port `5672` is open only for the VPC CIDR, nodes connect to the private IPs.
 - Stream Manager 2.0 instance image
@@ -523,6 +581,12 @@ module "red5pro" {
   node_group_relays_max                = 20          # Number of maximum Relays
   node_group_relays_instance_type      = "t3.medium" # Instance type for Relays
   node_group_relays_volume_size        = 16          # Volume size for Relays
+
+  # Base image and hardening configuration
+  image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
+  ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
+  red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

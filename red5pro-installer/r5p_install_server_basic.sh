@@ -1,6 +1,7 @@
 #!/bin/bash
 ############################################################################################################
 # Before start this script you need copy red5pro-server-build.zip into the same folder with this script!!!
+# Optional: NODE_LANDING_PAGE_HIDE="true" - replace webapps/root/index.html with an empty page
 ############################################################################################################
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -326,6 +327,36 @@ config_red5pro_api(){
     fi
 }
 
+# Replace the default landing page with an empty page. Only index.html is replaced, the root
+# webapp stays: its WEB-INF is used by other features (e.g. the Social Pusher configuration).
+# The original page is kept outside of webapps, where it is not served.
+config_landing_page(){
+    if [[ "$NODE_LANDING_PAGE_HIDE" != "true" ]]; then
+        log_i "Red5Pro default landing page - keep"
+        return
+    fi
+    log_i "Red5Pro default landing page - hide"
+
+    local index_file="$RED5_HOME/webapps/root/index.html"
+    local backup_dir="$RED5_HOME/landing-page-backup"
+
+    if [ ! -f "$index_file" ]; then
+        log_w "File $index_file not found, nothing to hide"
+        return
+    fi
+    if [ ! -f "$backup_dir/index.html" ]; then
+        mkdir -p "$backup_dir"
+        cp -p "$index_file" "$backup_dir/index.html"
+    fi
+    cat >"$index_file" <<'EOF'
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title></title></head>
+<body></body>
+</html>
+EOF
+}
+
 # Use Google DNS instead of the default VPC resolver, which can be slow or
 # unresponsive right after boot and stall apt/curl for several minutes.
 log_i "Modify DNS servers in systemd-resolved"
@@ -364,3 +395,4 @@ install_red5pro_service
 install_ffmpeg
 linux_optimization
 config_red5pro_api
+config_landing_page
