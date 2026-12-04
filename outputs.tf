@@ -112,3 +112,7 @@ output "r5as_conference_secret" {
   description = "Auto-generated R5AS Conference secret (hex)"
   value       = try(random_id.r5as_conference_secret[0].hex, "")
 }
+output "base_image_id" {
+  description = "AMI ID used for all instances (image_type / image_id)"
+  value       = local.base_image_id
+}

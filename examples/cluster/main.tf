@@ -121,6 +121,12 @@ module "red5pro" {
   node_group_relays_instance_type      = "t3.medium" # Instance type for Relays
   node_group_relays_volume_size        = 16          # Volume size for Relays
 
+  # Base image and hardening configuration
+  image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
+  ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
+  red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
     Terraform   = "true"
