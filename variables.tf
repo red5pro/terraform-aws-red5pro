@@ -1009,7 +1009,7 @@ variable "ubuntu_version" {
 
 # Base image (AMI) selection
 variable "image_type" {
-  description = "Base image for all instances. ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS from the AWS Marketplace (the AWS account must be subscribed to the Marketplace product). With cis_ubuntu, the host nftables firewall is opened for the ports of each security group."
+  description = "Base image for all instances. ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS from the AWS Marketplace. The AWS account must be subscribed to the Marketplace product (paid, hourly fee per instance, also for every autoscaling node), otherwise apply fails with OptInRequired. See README: AWS Marketplace subscription. With cis_ubuntu, the host nftables firewall is opened for the ports of each security group."
   type        = string
   default     = "ubuntu"
   validation {

@@ -87,12 +87,44 @@ This is a reusable Terraform module that provisions infrastructure on [Amazon Cl
 All instances (standalone server, Stream Manager, Kafka, RabbitMQ and the node image instance) use the same base image:
 
 - `image_type = "ubuntu"` (default) - the newest Canonical Ubuntu image for `ubuntu_version`.
-- `image_type = "cis_ubuntu"` - the newest **CIS Hardened Image Level 1 on Ubuntu Linux Server 22.04 LTS** from the AWS Marketplace, matched by `image_cis_name_filter`. The AWS account must be subscribed to the Marketplace product before deployment, otherwise instance creation fails.
+- `image_type = "cis_ubuntu"` - the newest **CIS Hardened Image Level 1 on Ubuntu Linux Server 22.04 LTS** from the AWS Marketplace, matched by `image_cis_name_filter`. The AWS account must be subscribed to the Marketplace product before deployment, see [AWS Marketplace subscription](#aws-marketplace-subscription-cis_ubuntu).
 - `image_id = "ami-..."` - use this AMI instead of the lookup, for example to pin a tested CIS image version. `image_type` still selects the host configuration, so set `image_type = "cis_ubuntu"` together with a CIS `image_id`.
 
 The resolved AMI is in the `base_image_id` output. Existing instances are not replaced when a newer image is published (`ignore_changes = [ami]`).
 
 The autoscaling node image (cluster, autoscale) and the Stream Manager image (autoscale) are built from the selected base image, so the nodes and Stream Managers launched by autoscaling run on it too.
+
+### AWS Marketplace subscription (`cis_ubuntu`)
+
+The CIS Hardened Image is a paid AWS Marketplace product. Subscribe the AWS account once, before the first deployment with `image_type = "cis_ubuntu"` (or a CIS `image_id`). Without a subscription, `terraform plan` succeeds but `terraform apply` fails when the first instance is created:
+
+```text
+Error: creating EC2 Instance: ... api error OptInRequired: In order to use this AWS Marketplace product
+you need to accept terms and subscribe. To do so please visit https://aws.amazon.com/marketplace/pp?sku=...
+```
+
+To subscribe:
+
+1. Sign in to the AWS console of the account you deploy to, as a user allowed to manage Marketplace subscriptions (`aws-marketplace:Subscribe`, `aws-marketplace:ViewSubscriptions`, `aws-marketplace:Unsubscribe`, or the `AWSMarketplaceManageSubscriptions` managed policy). This is usually an account administrator.
+2. Open the product page: the link in the error above, or search the AWS Marketplace for **CIS Hardened Image Level 1 on Ubuntu Linux Server 22.04 LTS**. Check the product title and the hourly software price.
+3. Select **View purchase options** (or **Continue to Subscribe**), then **Accept terms** (or **Subscribe**).
+4. Wait until the subscription is active, usually 1-5 minutes. AWS sends a confirmation email, and the product is listed under **AWS Marketplace > Manage subscriptions**. Do not use **Continue to Configuration** or **Launch**: Terraform launches the instances.
+5. Run `terraform apply` again with the same variables. It continues from where it stopped.
+
+If the subscribe button is disabled, the AWS Organization may use a Private Marketplace: an administrator must first approve the product there.
+
+If `OptInRequired` still appears after the subscription is active, the image found by `image_cis_name_filter` belongs to a different Marketplace listing than the one you subscribed to. Check which image the deployment uses:
+
+```bash
+aws ec2 describe-images --image-ids $(terraform output -raw base_image_id) \
+  --query 'Images[0].[Name,ProductCodes[0].ProductCodeId]' --output text
+```
+
+Then subscribe to that listing, or set `image_id` to an AMI of the subscribed product.
+
+To stop the charges after testing, terminate the instances, then cancel the subscription in **AWS Marketplace > Manage subscriptions > Actions > Cancel subscription**. After cancelling, the node and Stream Manager images built from the CIS image can no longer launch instances.
+
+**Cost:** the Marketplace product adds an hourly software fee on top of the EC2 price. AMIs created from a Marketplace image keep its product code, so the fee also applies to the node image instance, the Stream Manager image (autoscale), and every node and Stream Manager launched by autoscaling.
 
 ### Host firewall on CIS images (nftables)
 
