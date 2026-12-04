@@ -134,7 +134,7 @@ download_kafka_archive() {
     fi
     if ls kafka_*.tgz 1>/dev/null 2>&1; then
         log_i "File matching kafka_*.tgz exists."
-        kafka_archive=$(ls kafka_*.tgz | xargs -n 1 basename)
+        kafka_archive=$(find . -maxdepth 1 -name 'kafka_*.tgz' -printf '%f\n')
         log_i "Kafka archive: $kafka_archive"
     else
         log_e "No file matching kafka_*.tgz found. Exiting."
