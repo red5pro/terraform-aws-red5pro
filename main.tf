@@ -6,6 +6,11 @@ locals {
   ssh_key_name         = var.ssh_key_use_existing ? data.aws_key_pair.ssh_key_pair[0].key_name : aws_key_pair.red5pro_ssh_key[0].key_name
   ssh_private_key      = var.ssh_key_use_existing ? file(var.ssh_key_private_key_path_existing) : tls_private_key.red5pro_ssh_key[0].private_key_pem
   ssh_private_key_path = var.ssh_key_use_existing ? var.ssh_key_private_key_path_existing : local_file.red5pro_ssh_key_pem[0].filename
+
+  # remote-exec uploads its script to /tmp by default. CIS images mount /tmp,
+  # /var/tmp and /dev/shm noexec, so the script could not run there.
+  remote_exec_script_path = "/home/ubuntu/terraform_%RAND%.sh"
+
   vpc_id               = var.vpc_use_existing ? var.vpc_id_existing : aws_vpc.red5pro_vpc[0].id
   vpc_name             = var.vpc_use_existing ? data.aws_vpc.selected[0].tags.Name : aws_vpc.red5pro_vpc[0].tags.Name
   vpc_subnets_discover = var.vpc_use_existing && length(var.vpc_subnet_ids_existing) == 0
@@ -745,6 +750,7 @@ resource "aws_instance" "red5pro_standalone" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -819,6 +825,12 @@ resource "aws_instance" "red5pro_standalone" {
       "nohup sudo -E /home/ubuntu/red5pro-installer/r5p_ssl_check_install.sh >> /home/ubuntu/red5pro-installer/r5p_ssl_check_install.log &",
       "sleep 2"
     ]
+  }
+
+  # Terraform leaves its remote-exec scripts behind, and they hold secrets
+  # (see remote_exec_script_path). Runs only if the step above succeeded.
+  provisioner "remote-exec" {
+    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   tags = merge({ "Name" = "${var.name}-standalone-server" }, var.tags, )
@@ -982,6 +994,7 @@ resource "null_resource" "red5pro_kafka" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1014,6 +1027,13 @@ resource "null_resource" "red5pro_kafka" {
       "sudo -E /home/ubuntu/red5pro-installer/r5p_kafka_install.sh",
     ]
   }
+
+  # Terraform leaves its remote-exec scripts behind, and they hold secrets
+  # (see remote_exec_script_path). Runs only if the step above succeeded.
+  provisioner "remote-exec" {
+    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
+  }
+
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_kafka]
 }
 
@@ -1063,6 +1083,7 @@ resource "null_resource" "red5pro_rabbitmq" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1093,6 +1114,13 @@ resource "null_resource" "red5pro_rabbitmq" {
       "sudo -E /home/ubuntu/red5pro-installer/r5p_rabbitmq_install.sh",
     ]
   }
+
+  # Terraform leaves its remote-exec scripts behind, and they hold secrets
+  # (see remote_exec_script_path). Runs only if the step above succeeded.
+  provisioner "remote-exec" {
+    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
+  }
+
   depends_on = [aws_instance.red5pro_rabbitmq]
 }
 
@@ -1379,6 +1407,7 @@ resource "null_resource" "red5pro_sm" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1419,6 +1448,13 @@ resource "null_resource" "red5pro_sm" {
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_sm2_aws.sh",
     ]
   }
+
+  # Terraform leaves its remote-exec scripts behind, and they hold secrets
+  # (see remote_exec_script_path). Runs only if the step above succeeded.
+  provisioner "remote-exec" {
+    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
+  }
+
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_sm, null_resource.red5pro_kafka]
 }
 
@@ -1626,6 +1662,7 @@ resource "aws_instance" "red5pro_node" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1658,6 +1695,12 @@ resource "aws_instance" "red5pro_node" {
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node.sh",
     ]
+  }
+
+  # Terraform leaves its remote-exec scripts behind, and they hold secrets
+  # (see remote_exec_script_path). Runs only if the step above succeeded.
+  provisioner "remote-exec" {
+    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   tags = merge({ "Name" = "${var.name}-node-image" }, var.tags, )
