@@ -1379,6 +1379,8 @@ resource "aws_instance" "red5pro_sm" {
       error_message = "ERROR! Value in variable stream_manager_public_hostname must be a valid FQDN! Example: sm.example.com"
     }
   }
+
+  depends_on = [null_resource.orphan_nodes_cleanup]
 }
 
 resource "null_resource" "red5pro_sm" {
@@ -1529,6 +1531,8 @@ resource "aws_autoscaling_group" "red5pro_sm_ag" {
       target_group_arns,
     ]
   }
+
+  depends_on = [null_resource.orphan_nodes_cleanup]
 }
 
 # AWS Stream Manager autoscaling - Target group
@@ -1758,6 +1762,48 @@ resource "time_sleep" "wait_for_delete_nodegroup" {
   destroy_duration = "120s"
 }
 
+# Terminate nodes that are still running after Stream Manager is removed, because they
+# would block the destroy of the network. The Stream Manager instance and autoscaling
+# group depend on this resource, so on destroy it runs after them (Stream Manager can't
+# launch nodes again) and before the security group, subnets and internet gateway.
+resource "null_resource" "orphan_nodes_cleanup" {
+  count = local.cluster_or_autoscale ? 1 : 0
+  triggers = {
+    AWS_REGION = var.aws_region
+    NODE_SG_ID = aws_security_group.red5pro_node_sg[0].id
+  }
+  provisioner "local-exec" {
+    when    = destroy
+    command = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_orphan_nodes.sh '${self.triggers.AWS_REGION}' '${self.triggers.NODE_SG_ID}'"
+  }
+
+  depends_on = [
+    aws_internet_gateway.red5pro_igw,
+    aws_subnet.red5pro_subnets,
+  ]
+}
+
+# Terraform skips the destroy provisioner of a tainted resource. If the node group
+# creation failed (for example nodes not ready in time), null_resource.node_group is
+# tainted and destroy would leave its nodes running. This resource has no create
+# step that can fail, so its destroy provisioner always runs. It does nothing if the
+# node group is already deleted, and can't block the destroy of a broken deployment.
+resource "null_resource" "node_group_cleanup" {
+  count = local.cluster_or_autoscale && var.node_group_create ? 1 : 0
+  triggers = {
+    SM_IP          = local.stream_manager_ip
+    R5AS_AUTH_USER = var.stream_manager_auth_user
+    R5AS_AUTH_PASS = var.stream_manager_auth_password
+  }
+  provisioner "local-exec" {
+    when       = destroy
+    on_failure = continue
+    command    = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_node_group.sh '${self.triggers.SM_IP}' '${self.triggers.R5AS_AUTH_USER}' '${self.triggers.R5AS_AUTH_PASS}'"
+  }
+
+  depends_on = [time_sleep.wait_for_delete_nodegroup[0]]
+}
+
 resource "null_resource" "node_group" {
   count = local.cluster_or_autoscale && var.node_group_create ? 1 : 0
   triggers = {
@@ -1816,7 +1862,7 @@ resource "null_resource" "node_group" {
     command = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_node_group.sh '${self.triggers.SM_IP}' '${self.triggers.R5AS_AUTH_USER}' '${self.triggers.R5AS_AUTH_PASS}'"
   }
 
-  depends_on = [time_sleep.wait_for_delete_nodegroup[0]]
+  depends_on = [time_sleep.wait_for_delete_nodegroup[0], null_resource.node_group_cleanup[0]]
 
   lifecycle {
     precondition {

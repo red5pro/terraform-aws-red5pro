@@ -35,14 +35,14 @@ check_sm_url() {
     fi
 
     # Check HTTPS
-    https_response=$(curl -s -o /dev/null -w "%{http_code}" --insecure "https://$SM_IP/as/v1/admin/healthz")
+    https_response=$(curl -s -m 10 -o /dev/null -w "%{http_code}" --insecure "https://$SM_IP/as/v1/admin/healthz")
     if [ "$https_response" -eq 200 ]; then
         SM_URL="https://$SM_IP"
         log_i "SM URL is accessible over HTTPS: $SM_URL"
     fi
 
     # Check HTTP
-    http_response=$(curl -s -o /dev/null -w "%{http_code}" "http://$SM_IP/as/v1/admin/healthz")
+    http_response=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "http://$SM_IP/as/v1/admin/healthz")
     if [ "$http_response" -eq 200 ]; then
         SM_URL="http://$SM_IP"
         log_i "SM URL is accessible over HTTP: $SM_URL"

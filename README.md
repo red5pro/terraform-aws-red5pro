@@ -161,9 +161,16 @@ With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`weba
 
 ## Destroying a cluster or autoscale deployment
 
-The autoscaling nodes (origins, edges, transcoders, relays) are created by Stream Manager, so they are not in the Terraform state. `terraform destroy` asks Stream Manager to delete the node group, waits for the nodes to terminate, and then removes the other resources.
+The autoscaling nodes (origins, edges, transcoders, relays) are created by Stream Manager, so they are not in the Terraform state. `terraform destroy` removes them in this order:
 
-Stream Manager must be running during `terraform destroy`, and the AWS credentials must stay valid until it finishes. If nodes are left behind, `terraform destroy` fails with `DependencyViolation` on the VPC, subnets or security group. Terminate the instances named `<name>-<region>-<role>-...` in the AWS console, then run `terraform destroy` again.
+1. Stream Manager deletes the node groups and terminates their nodes.
+2. Stream Manager itself is removed.
+3. `r5p_delete_orphan_nodes.sh` uses the AWS CLI to find nodes that are still running, terminates them and waits. It only terminates instances in the `<name>-node-sg` security group that are named like a node (`<node group>-<region>-<role>-<node ID>`). Other instances in this security group are reported, not terminated.
+4. The security groups, subnets and VPC are removed.
+
+The AWS CLI must use the same AWS account as Terraform, with the permissions `ec2:DescribeSecurityGroups`, `ec2:DescribeInstances` and `ec2:TerminateInstances`, and the credentials must stay valid until the destroy finishes. If the AWS CLI can't be used, the check is skipped with a warning. If `terraform destroy` then fails with `DependencyViolation`, terminate the nodes in the AWS console and run it again.
+
+Deployments created with an older module version need one `terraform apply` with the new version before the check is active.
 
 ## This module supports three variants of Red5 Pro deployments
 
