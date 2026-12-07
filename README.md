@@ -126,6 +126,10 @@ To stop the charges after testing, terminate the instances, then cancel the subs
 
 **Cost:** the Marketplace product adds an hourly software fee on top of the EC2 price. AMIs created from a Marketplace image keep its product code, so the fee also applies to the node image instance, the Stream Manager image (autoscale), and every node and Stream Manager launched by autoscaling.
 
+### Volume sizes on CIS images
+
+The CIS image needs a root volume of at least 15 GB. With `image_type = "cis_ubuntu"` the node image instance uses at least 16 GB, even if `node_image_volume_size` is smaller (default 8). Set all other volume sizes, including `node_group_*_volume_size`, to 16 GB or more (the defaults already are). A smaller volume fails with `InvalidBlockDeviceMapping`.
+
 ### Host firewall on CIS images (nftables)
 
 The CIS image runs nftables with a default drop policy. With `image_type = "cis_ubuntu"`, `r5p_config_nftables.sh` opens the ports of each instance's security group in the host firewall:

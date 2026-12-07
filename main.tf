@@ -1654,7 +1654,8 @@ resource "aws_instance" "red5pro_node" {
   iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
-    volume_size = var.node_image_volume_size
+    # The CIS image snapshot is 15 GB, larger than the default node_image_volume_size
+    volume_size = local.image_cis ? max(var.node_image_volume_size, 16) : var.node_image_volume_size
   }
 
   connection {

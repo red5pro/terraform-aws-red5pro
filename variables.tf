@@ -447,7 +447,7 @@ variable "node_image_instance_type" {
   default     = "t3.medium"
 }
 variable "node_image_volume_size" {
-  description = "Node image - volume size"
+  description = "Node image - volume size in GB. With image_type = cis_ubuntu at least 16 is used, because the CIS image needs 15. The node_group_*_volume_size values must not be smaller than the node image volume."
   type        = number
   default     = 8
   validation {
