@@ -157,7 +157,7 @@ Autoscaling nodes launched by the Stream Manager have the agent from the node im
 
 ### Default landing page (`red5pro_landing_page_hide`)
 
-With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
+With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.jsp` or `index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
 
 ## Destroying a cluster or autoscale deployment
 

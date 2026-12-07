@@ -1064,7 +1064,7 @@ variable "ssm_iam_instance_profile_existing" {
 
 # Red5 Pro default landing page
 variable "red5pro_landing_page_hide" {
-  description = "Replace the default Red5 Pro landing page (webapps/root/index.html) with an empty HTML page on the standalone server and the autoscaling node image. The root webapp itself stays in place."
+  description = "Replace the default Red5 Pro landing page (webapps/root/index.jsp or index.html) with an empty HTML page on the standalone server and the autoscaling node image. The root webapp itself stays in place."
   type        = bool
   default     = false
 }
