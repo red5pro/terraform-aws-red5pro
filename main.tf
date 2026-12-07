@@ -798,7 +798,7 @@ resource "aws_instance" "red5pro_standalone" {
       "export NFT_ENABLE='${local.image_cis}'",
       "export NFT_ALLOWED_PORTS='${local.nft_ports_standalone}'",
       "export NFT_DOCKER='false'",
-      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
       "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
       "export AWS_REGION='${var.aws_region}'",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
@@ -825,12 +825,6 @@ resource "aws_instance" "red5pro_standalone" {
       "nohup sudo -E /home/ubuntu/red5pro-installer/r5p_ssl_check_install.sh >> /home/ubuntu/red5pro-installer/r5p_ssl_check_install.log &",
       "sleep 2"
     ]
-  }
-
-  # Terraform leaves its remote-exec scripts behind, and they hold secrets
-  # (see remote_exec_script_path). Runs only if the step above succeeded.
-  provisioner "remote-exec" {
-    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   tags = merge({ "Name" = "${var.name}-standalone-server" }, var.tags, )
@@ -1020,18 +1014,12 @@ resource "null_resource" "red5pro_kafka" {
       "export NFT_ENABLE='${local.image_cis}'",
       "export NFT_ALLOWED_PORTS='${local.nft_ports_kafka}'",
       "export NFT_DOCKER='false'",
-      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
       "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
       "export AWS_REGION='${var.aws_region}'",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_kafka_install.sh",
     ]
-  }
-
-  # Terraform leaves its remote-exec scripts behind, and they hold secrets
-  # (see remote_exec_script_path). Runs only if the step above succeeded.
-  provisioner "remote-exec" {
-    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_kafka]
@@ -1107,18 +1095,12 @@ resource "null_resource" "red5pro_rabbitmq" {
       "export NFT_ENABLE='${local.image_cis}'",
       "export NFT_ALLOWED_PORTS='${local.nft_ports_rabbitmq}'",
       "export NFT_DOCKER='true'",
-      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
       "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
       "export AWS_REGION='${var.aws_region}'",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_rabbitmq_install.sh",
     ]
-  }
-
-  # Terraform leaves its remote-exec scripts behind, and they hold secrets
-  # (see remote_exec_script_path). Runs only if the step above succeeded.
-  provisioner "remote-exec" {
-    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   depends_on = [aws_instance.red5pro_rabbitmq]
@@ -1441,18 +1423,12 @@ resource "null_resource" "red5pro_sm" {
       "export NFT_ENABLE='${local.image_cis}'",
       "export NFT_ALLOWED_PORTS='${local.nft_ports_stream_manager}'",
       "export NFT_DOCKER='true'",
-      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
       "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
       "export AWS_REGION='${var.aws_region}'",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_sm2_aws.sh",
     ]
-  }
-
-  # Terraform leaves its remote-exec scripts behind, and they hold secrets
-  # (see remote_exec_script_path). Runs only if the step above succeeded.
-  provisioner "remote-exec" {
-    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_sm, null_resource.red5pro_kafka]
@@ -1689,19 +1665,13 @@ resource "aws_instance" "red5pro_node" {
       "export NFT_ENABLE='${local.image_cis}'",
       "export NFT_ALLOWED_PORTS='${local.nft_ports_node}'",
       "export NFT_DOCKER='false'",
-      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
       "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
       "export AWS_REGION='${var.aws_region}'",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node.sh",
     ]
-  }
-
-  # Terraform leaves its remote-exec scripts behind, and they hold secrets
-  # (see remote_exec_script_path). Runs only if the step above succeeded.
-  provisioner "remote-exec" {
-    inline = ["rm -f /home/ubuntu/terraform_*.sh"]
   }
 
   tags = merge({ "Name" = "${var.name}-node-image" }, var.tags, )

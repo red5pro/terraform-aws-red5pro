@@ -15,7 +15,7 @@
 # NFT_TABLE="inet filter"                                   # Table with the input/forward base chains of the image ruleset
 # NFT_INPUT_CHAIN="input"
 # NFT_FORWARD_CHAIN="forward"
-# NFT_MAIN_CONF, NFT_RED5PRO_DIR, SYSCTL_DOCKER_CONF  # File locations, overridden only by tests/nftables
+# NFT_MAIN_CONF, NFT_RED5PRO_DIR, SYSCTL_DOCKER_CONF  # File locations, override them only for tests
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
