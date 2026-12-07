@@ -155,6 +155,12 @@ Autoscaling nodes launched by the Stream Manager have the agent from the node im
 
 With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
 
+## Destroying a cluster or autoscale deployment
+
+The autoscaling nodes (origins, edges, transcoders, relays) are created by Stream Manager, so they are not in the Terraform state. `terraform destroy` asks Stream Manager to delete the node group, waits for the nodes to terminate, and then removes the other resources.
+
+Stream Manager must be running during `terraform destroy`, and the AWS credentials must stay valid until it finishes. If nodes are left behind, `terraform destroy` fails with `DependencyViolation` on the VPC, subnets or security group. Terminate the instances named `<name>-<region>-<role>-...` in the AWS console, then run `terraform destroy` again.
+
 ## This module supports three variants of Red5 Pro deployments
 
 - **standalone** - Standalone Red5 Pro server

@@ -1781,6 +1781,8 @@ resource "time_sleep" "wait_for_delete_nodegroup" {
     aws_autoscaling_attachment.red5pro_sm_aa[0],
     aws_lb_listener.red5pro_sm_http[0],
     aws_eip_association.elastic_ip_association_sm[0],
+    # Stream Manager needs its EC2 permissions until the nodes are terminated
+    aws_iam_role_policy_attachment.stream_manager_terraform_policy_attachment[0],
   ]
   destroy_duration = "120s"
 }

@@ -101,6 +101,42 @@ delete_node_group(){
     fi
 }
 
+# Stream Manager terminates the nodes in the background after the node group is
+# deleted. Wait for it, because terraform destroy removes Stream Manager next and
+# nodes that are still running would be left behind.
+# Only warns on timeout, so that an unexpected API answer can't block the destroy.
+wait_for_nodes_termination() {
+    local group i response http_code nodes
+    local max_attempts="${NODE_DELETE_CHECK_MAX_ATTEMPTS:-20}"
+    local interval="${NODE_DELETE_CHECK_INTERVAL_SECONDS:-15}"
+
+    for group in $NODE_GROUPS; do
+        for ((i = 1; i <= max_attempts; i++)); do
+            response=$(curl --insecure -s -m 10 -w '\n%{http_code}' -H "Authorization: Bearer ${JWT_TOKEN}" "$SM_URL/as/v1/admin/nodegroup/status/${group}")
+            http_code="${response##*$'\n'}"
+            nodes="unknown (HTTP $http_code)"
+            if [[ "$http_code" == "404" ]]; then
+                nodes=""
+            elif [[ "$http_code" == "200" ]]; then
+                nodes=$(jq -r '[.[]? | select(type == "object") | .scalingEvent | select(.state != "TERMINATED") | "\(.nodeId) \(.state)"] | join(", ")' <<<"${response%$'\n'*}" 2>/dev/null) || nodes="unknown (invalid response)"
+            fi
+
+            if [[ -z "$nodes" ]]; then
+                log_i "Node group $group: Stream Manager reports no running nodes."
+                break
+            fi
+            log_i "Node group $group: waiting for nodes to terminate: $nodes - Attempt $i/$max_attempts"
+
+            if [[ $i -eq $max_attempts ]]; then
+                log_w "Node group $group: nodes not confirmed as terminated. Check the AWS console and terminate leftover nodes manually: $nodes"
+                break
+            fi
+            sleep "$interval"
+        done
+    done
+}
+
 check_sm_url
 create_jwT_token
 delete_node_group
+wait_for_nodes_termination
