@@ -99,6 +99,8 @@ module "red5pro" {
   standalone_red5pro_efs_mount_point                     = "/usr/local/red5pro/webapps/live/streams" # EFS mount point
   standalone_red5pro_brew_mixer_enable                   = false                                     # true - enable Red5 Pro server brew mixer, false - disable Red5 Pro server brew mixer
 
+  ebs_encrypted = false # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
+
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
     Terraform   = "true"

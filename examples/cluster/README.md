@@ -129,6 +129,8 @@ module "red5pro" {
   node_group_relays_instance_type      = "t3.medium" # Instance type for Relays
   node_group_relays_volume_size        = 16          # Volume size for Relays
 
+  ebs_encrypted = false # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
+
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
     Terraform   = "true"
