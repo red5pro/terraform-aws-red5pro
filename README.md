@@ -128,7 +128,7 @@ To stop the charges after testing, terminate the instances, then cancel the subs
 
 ### Volume sizes on CIS images
 
-The CIS image needs a root volume of at least 15 GB. With `image_type = "cis_ubuntu"` the node image instance uses at least 16 GB, even if `node_image_volume_size` is smaller (default 8). Set all other volume sizes, including `node_group_*_volume_size`, to 16 GB or more (the defaults already are). A smaller volume fails with `InvalidBlockDeviceMapping`.
+The CIS image needs a root volume of at least 15 GB. With `image_type = "cis_ubuntu"` the node image instance uses at least 16 GB, even if `node_image_volume_size` is smaller (default 8). Set all other volume sizes, including `node_group_*_volume_size`, to 16 GB or more (the defaults already are). A smaller volume fails with `InvalidBlockDeviceMapping`. For the node group, `terraform plan` already fails if a `node_group_*_volume_size` in use is smaller than the node image volume.
 
 ### Host firewall on CIS images (nftables)
 
@@ -154,6 +154,8 @@ With `ssm_agent_enable = true` the SSM agent is installed and started on every i
 - Standalone, Kafka, RabbitMQ and node image instances: to a new `<name>-ssm-profile` instance profile, or set `ssm_iam_instance_profile_existing` to use your own.
 
 Autoscaling nodes launched by the Stream Manager have the agent from the node image, but their instance profile is set by the Stream Manager, not by this module.
+
+Set `ssm_agent_enable` before the first deployment. Enabling it later attaches the IAM permissions to the existing instances, but does not install the agent, because the install scripts only run when an instance is created. On existing instances, install the agent manually or recreate them.
 
 ### Default landing page (`red5pro_landing_page_hide`)
 

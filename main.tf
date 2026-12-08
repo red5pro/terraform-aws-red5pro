@@ -51,8 +51,10 @@ locals {
   stream_proxy_sm_url = "${local.stream_manager_ssl == "none" ? "http" : "https"}://${local.stream_manager_ssh_ip}"
 
   # Base image for all instances, image_id overrides the lookup of image_type
-  image_cis     = var.image_type == "cis_ubuntu"
-  base_image_id = var.image_id != "" ? var.image_id : local.image_cis ? data.aws_ami.latest_cis_ubuntu[0].id : data.aws_ami.latest_ubuntu[0].id
+  image_cis = var.image_type == "cis_ubuntu"
+  # The CIS image snapshot is 15 GB, larger than the default node_image_volume_size
+  node_image_volume_size = local.image_cis ? max(var.node_image_volume_size, 16) : var.node_image_volume_size
+  base_image_id          = var.image_id != "" ? var.image_id : local.image_cis ? data.aws_ami.latest_cis_ubuntu[0].id : data.aws_ami.latest_ubuntu[0].id
 
   # Host nftables firewall (CIS image): the same ports as the instance security group,
   # as "protocol:port" or "protocol:from-to" for r5p_config_nftables.sh. Source CIDRs stay in the security group.
@@ -1634,8 +1636,7 @@ resource "aws_instance" "red5pro_node" {
   iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
-    # The CIS image snapshot is 15 GB, larger than the default node_image_volume_size
-    volume_size = local.image_cis ? max(var.node_image_volume_size, 16) : var.node_image_volume_size
+    volume_size = local.node_image_volume_size
   }
 
   connection {
@@ -1868,6 +1869,17 @@ resource "null_resource" "node_group" {
     precondition {
       condition     = var.node_image_create == true
       error_message = "ERROR! Node group creation requires the creation of a Node image for the node group. Please set the 'node_image_create' variable to 'true' and re-run the Terraform apply."
+    }
+    # A node volume can't be smaller than the node image. Without this check it fails only
+    # when Stream Manager launches the node. Roles with min = 0 are not in the node group.
+    precondition {
+      condition = !local.image_cis || alltrue([
+        var.node_group_origins_min == 0 || var.node_group_origins_volume_size >= local.node_image_volume_size,
+        var.node_group_edges_min == 0 || var.node_group_edges_volume_size >= local.node_image_volume_size,
+        var.node_group_transcoders_min == 0 || var.node_group_transcoders_volume_size >= local.node_image_volume_size,
+        var.node_group_relays_min == 0 || var.node_group_relays_volume_size >= local.node_image_volume_size,
+      ])
+      error_message = "ERROR! With image_type = cis_ubuntu the node_group_*_volume_size values must be at least ${local.node_image_volume_size} GB, the size of the node image volume."
     }
   }
 }
