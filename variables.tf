@@ -447,7 +447,7 @@ variable "node_image_instance_type" {
   default     = "t3.medium"
 }
 variable "node_image_volume_size" {
-  description = "Node image - volume size"
+  description = "Node image - volume size in GB. With image_type = cis_ubuntu at least 16 is used, because the CIS image needs 15. The node_group_*_volume_size values must not be smaller than the node image volume."
   type        = number
   default     = 8
   validation {
@@ -1005,6 +1005,68 @@ variable "ubuntu_version" {
   description = "Ubuntu version"
   type        = string
   default     = "22.04"
+}
+
+# Base image (AMI) selection
+variable "image_type" {
+  description = "Base image for all instances. ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS from the AWS Marketplace. The AWS account must be subscribed to the Marketplace product (paid, hourly fee per instance, also for every autoscaling node), otherwise apply fails with OptInRequired. See README: AWS Marketplace subscription. With cis_ubuntu, the host nftables firewall is opened for the ports of each security group."
+  type        = string
+  default     = "ubuntu"
+  validation {
+    condition     = contains(["ubuntu", "cis_ubuntu"], var.image_type)
+    error_message = "The image_type value must be a valid! Options: ubuntu, cis_ubuntu"
+  }
+}
+variable "image_id" {
+  description = "Optional AMI ID for all instances. Overrides the image lookup of image_type, which still selects the host configuration (cis_ubuntu - nftables). Example: ami-001f51a9ee429e2ac"
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.image_id == "" || can(regex("^ami-[0-9a-f]+$", var.image_id))
+    error_message = "The image_id value must be a valid AMI ID or empty! Example: ami-001f51a9ee429e2ac"
+  }
+}
+variable "image_cis_name_filter" {
+  description = "AMI name filter for image_type = cis_ubuntu when image_id is empty. The newest AWS Marketplace image matching it is used."
+  type        = string
+  default     = "CIS Ubuntu Linux 22.04 LTS*Level 1*"
+}
+variable "nftables_red5pro_ports" {
+  description = "Red5 Pro ports opened in the host nftables firewall of the standalone server and the autoscaling node image with image_type = cis_ubuntu, in addition to the ports of their security group. Format: protocol:port or protocol:from-to, protocol tcp or udp."
+  type        = list(string)
+  default = [
+    "tcp:80",          # HTTP
+    "tcp:443",         # HTTPS
+    "tcp:1935",        # RTMP
+    "tcp:3478",        # TURN/STUN
+    "udp:3478",        # TURN/STUN
+    "tcp:5080",        # Red5 Pro HTTP
+    "tcp:8554",        # RTSP
+    "udp:40000-65535", # WebRTC media
+  ]
+  validation {
+    condition     = alltrue([for port in var.nftables_red5pro_ports : can(regex("^(tcp|udp):[0-9]+(-[0-9]+)?$", port))])
+    error_message = "The nftables_red5pro_ports values must be protocol:port or protocol:from-to, protocol tcp or udp! Example: tcp:5080, udp:40000-65535"
+  }
+}
+
+# AWS Systems Manager (SSM)
+variable "ssm_agent_enable" {
+  description = "Install and start the AWS SSM agent on all instances and attach the AmazonSSMManagedInstanceCore policy to their IAM instance profile. Autoscaling nodes launched by the Stream Manager get the agent from the node image, but their instance profile is set by the Stream Manager."
+  type        = bool
+  default     = false
+}
+variable "ssm_iam_instance_profile_existing" {
+  description = "Existing IAM instance profile name for the standalone, Kafka, RabbitMQ and node image instances when ssm_agent_enable = true. Empty - create a new instance profile with the AmazonSSMManagedInstanceCore policy. The Stream Manager always uses its own instance profile, the policy is attached to its role."
+  type        = string
+  default     = ""
+}
+
+# Red5 Pro default landing page
+variable "red5pro_landing_page_hide" {
+  description = "Replace the default Red5 Pro landing page (webapps/root/index.jsp or index.html) with an empty HTML page on the standalone server and the autoscaling node image. The root webapp itself stays in place."
+  type        = bool
+  default     = false
 }
 # Extra configuration for Red5 Pro autoscaling nodes
 variable "node_config_webhooks" {

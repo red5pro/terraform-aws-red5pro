@@ -161,7 +161,9 @@ config_sm() {
     if [ -f "$CURRENT_DIRECTORY/update_run.sh" ]; then
         mkdir -p "$SM_HOME/scripts"
         cp "$CURRENT_DIRECTORY/update_run.sh" "$SM_HOME/scripts/update_run.sh"
-        chmod +x "$SM_HOME/scripts/update_run.sh"
+        # The Kafka container runs it as a non-root user. chmod +x is not enough
+        # with the 027 umask of CIS images, it leaves no access for others.
+        chmod 755 "$SM_HOME/scripts/update_run.sh"
     else
         log_e "File $CURRENT_DIRECTORY/update_run.sh not found"
         ls -la "$CURRENT_DIRECTORY/"

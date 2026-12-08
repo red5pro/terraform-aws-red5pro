@@ -64,7 +64,10 @@ install_pkg() {
 
 install_jdk() {
     for attempt in {1..5}; do
-        if wget -O - https://apt.corretto.aws/corretto.key | sudo gpg --dearmor -o /usr/share/keyrings/corretto-keyring.gpg &&
+        # --yes: overwrite the keyring of a failed attempt. chmod: apt reads it as
+        # the _apt user, which has no access with the 027 umask of CIS images.
+        if wget -O - https://apt.corretto.aws/corretto.key | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/corretto-keyring.gpg &&
+            sudo chmod 644 /usr/share/keyrings/corretto-keyring.gpg &&
             echo "deb [signed-by=/usr/share/keyrings/corretto-keyring.gpg] https://apt.corretto.aws stable main" | sudo tee /etc/apt/sources.list.d/corretto.list &&
             apt-get update &&
             apt-get install -y java-17-amazon-corretto-jdk; then
@@ -182,7 +185,9 @@ install_kafka() {
 
         if ! id -u kafka &>/dev/null; then
             log_i "Creating dedicated system user 'kafka'"
-            useradd --system --no-create-home --shell /usr/sbin/nologin kafka
+            # --user-group: CIS images set USERGROUPS_ENAB no, so useradd would not
+            # create the kafka group.
+            useradd --system --user-group --no-create-home --shell /usr/sbin/nologin kafka
         fi
 
         local kafka_config_file="/usr/local/kafka/config/kraft/server.properties"
@@ -276,6 +281,13 @@ install_kafka() {
     mkdir -p /etc/sysconfig
     echo 'KAFKA_HEAP_OPTS="-Xmx6g -Xms6g"' >/etc/sysconfig/kafka
     log_i "Kafka heap size set to 6 GB"
+
+    # Kafka extracts native libraries (zstd, snappy) to the Java temp directory and
+    # loads them from there. That fails in /tmp on CIS images (noexec), and Kafka
+    # then rejects compressed records. Use a directory private to the kafka user.
+    install -d -o kafka -g kafka -m 700 /usr/local/kafka/tmp
+    echo 'KAFKA_OPTS="-Djava.io.tmpdir=/usr/local/kafka/tmp"' >>/etc/sysconfig/kafka
+    log_i "Kafka temp directory set to /usr/local/kafka/tmp"
 }
 
 start_kafka() {

@@ -1,6 +1,7 @@
 #!/bin/bash
 ############################################################################################################
 # Before start this script you need copy red5pro-server-build.zip into the same folder with this script!!!
+# Optional: NODE_LANDING_PAGE_HIDE="true" - replace the landing page (webapps/root/index.jsp, index.html) with an empty page
 ############################################################################################################
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -326,6 +327,45 @@ config_red5pro_api(){
     fi
 }
 
+# Replace the default landing page with an empty page. Only the index page is replaced, the root
+# webapp stays: its WEB-INF is used by other features (e.g. the Social Pusher configuration).
+# The original page is kept outside of webapps, where it is not served.
+config_landing_page(){
+    if [[ "$NODE_LANDING_PAGE_HIDE" != "true" ]]; then
+        log_i "Red5Pro default landing page - keep"
+        return
+    fi
+    log_i "Red5Pro default landing page - hide"
+
+    # index.jsp is the first welcome file of the root webapp
+    local root_dir="$RED5_HOME/webapps/root"
+    local backup_dir="$RED5_HOME/landing-page-backup"
+    local index_file
+    local hidden=0
+
+    for index_file in index.jsp index.html; do
+        if [ ! -f "$root_dir/$index_file" ]; then
+            continue
+        fi
+        if [ ! -f "$backup_dir/$index_file" ]; then
+            mkdir -p "$backup_dir"
+            cp -p "$root_dir/$index_file" "$backup_dir/$index_file"
+        fi
+        cat >"$root_dir/$index_file" <<'EOF'
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title></title></head>
+<body></body>
+</html>
+EOF
+        hidden=1
+    done
+
+    if [ "$hidden" -eq 0 ]; then
+        log_w "No index.jsp or index.html in $root_dir, nothing to hide"
+    fi
+}
+
 # Use Google DNS instead of the default VPC resolver, which can be slow or
 # unresponsive right after boot and stall apt/curl for several minutes.
 log_i "Modify DNS servers in systemd-resolved"
@@ -364,3 +404,4 @@ install_red5pro_service
 install_ffmpeg
 linux_optimization
 config_red5pro_api
+config_landing_page

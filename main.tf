@@ -6,6 +6,11 @@ locals {
   ssh_key_name         = var.ssh_key_use_existing ? data.aws_key_pair.ssh_key_pair[0].key_name : aws_key_pair.red5pro_ssh_key[0].key_name
   ssh_private_key      = var.ssh_key_use_existing ? file(var.ssh_key_private_key_path_existing) : tls_private_key.red5pro_ssh_key[0].private_key_pem
   ssh_private_key_path = var.ssh_key_use_existing ? var.ssh_key_private_key_path_existing : local_file.red5pro_ssh_key_pem[0].filename
+
+  # remote-exec uploads its script to /tmp by default. CIS images mount /tmp,
+  # /var/tmp and /dev/shm noexec, so the script could not run there.
+  remote_exec_script_path = "/home/ubuntu/terraform_%RAND%.sh"
+
   vpc_id               = var.vpc_use_existing ? var.vpc_id_existing : aws_vpc.red5pro_vpc[0].id
   vpc_name             = var.vpc_use_existing ? data.aws_vpc.selected[0].tags.Name : aws_vpc.red5pro_vpc[0].tags.Name
   vpc_subnets_discover = var.vpc_use_existing && length(var.vpc_subnet_ids_existing) == 0
@@ -44,6 +49,48 @@ locals {
   # a VPC without outbound DNS. Traefik accepts the Stream Manager public IP as a host,
   # it is in the router rules together with TRAEFIK_HOST.
   stream_proxy_sm_url = "${local.stream_manager_ssl == "none" ? "http" : "https"}://${local.stream_manager_ssh_ip}"
+
+  # Base image for all instances, image_id overrides the lookup of image_type
+  image_cis = var.image_type == "cis_ubuntu"
+  # The CIS image snapshot is 15 GB, larger than the default node_image_volume_size
+  node_image_volume_size = local.image_cis ? max(var.node_image_volume_size, 16) : var.node_image_volume_size
+  base_image_id          = var.image_id != "" ? var.image_id : local.image_cis ? data.aws_ami.latest_cis_ubuntu[0].id : data.aws_ami.latest_ubuntu[0].id
+
+  # Host nftables firewall (CIS image): the same ports as the instance security group,
+  # as "protocol:port" or "protocol:from-to" for r5p_config_nftables.sh. Source CIDRs stay in the security group.
+  # Red5 Pro servers (standalone, node image) always get the default Red5 Pro ports (nftables_red5pro_ports).
+  nft_protocols = { "tcp" = "tcp", "6" = "tcp", "udp" = "udp", "17" = "udp", "-1" = "all" }
+  nft_ports_standalone = join(",", distinct(concat(var.nftables_red5pro_ports, [
+    for rule in var.security_group_standalone_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])))
+  nft_ports_stream_manager = join(",", [
+    for rule in concat(var.security_group_stream_manager_ingress, local.stream_proxy_enable ? var.security_group_stream_proxy_ingress : []) : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])
+  nft_ports_node = join(",", distinct(concat(var.nftables_red5pro_ports, [
+    for rule in var.security_group_node_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])))
+  nft_ports_kafka = join(",", [
+    for rule in var.security_group_kafka_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+    if contains(keys(local.nft_protocols), lower(rule.protocol))
+  ])
+  # RabbitMQ: AMQP and the cluster ports are added by the module outside of security_group_rabbitmq_ingress
+  nft_ports_rabbitmq = join(",", concat(
+    [
+      for rule in var.security_group_rabbitmq_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+      if contains(keys(local.nft_protocols), lower(rule.protocol))
+    ],
+    ["tcp:5672"],
+    local.rabbitmq_node_count > 1 ? ["tcp:4369", "tcp:25672", "tcp:35672-35682"] : []
+  ))
+
+  # AWS SSM: one instance profile for the standalone, Kafka, RabbitMQ and node image instances.
+  # The Stream Manager keeps its own profile, the SSM policy is attached to its role.
+  ssm_instance_profile_needed = var.ssm_agent_enable && (local.standalone || local.kafka_standalone_instance || local.rabbitmq_create || (local.cluster_or_autoscale && var.node_image_create))
+  ssm_instance_profile_create = local.ssm_instance_profile_needed && var.ssm_iam_instance_profile_existing == ""
+  ssm_instance_profile        = var.ssm_agent_enable ? var.ssm_iam_instance_profile_existing != "" ? var.ssm_iam_instance_profile_existing : local.ssm_instance_profile_create ? aws_iam_instance_profile.ssm_profile[0].name : null : null
 }
 
 ################################################################################
@@ -133,6 +180,7 @@ data "aws_key_pair" "ssh_key_pair" {
 
 # Get information about AWS image ID with Ubuntu
 data "aws_ami" "latest_ubuntu" {
+  count       = var.image_id == "" && !local.image_cis ? 1 : 0
   most_recent = true
   owners      = ["099720109477"] # Canonical
   filter {
@@ -144,6 +192,27 @@ data "aws_ami" "latest_ubuntu" {
     values = ["hvm"]
   }
 }
+
+# Get information about AWS image ID with CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace)
+data "aws_ami" "latest_cis_ubuntu" {
+  count       = var.image_id == "" && local.image_cis ? 1 : 0
+  most_recent = true
+  owners      = ["aws-marketplace"]
+  filter {
+    name   = "name"
+    values = [var.image_cis_name_filter]
+  }
+  filter {
+    name   = "architecture"
+    values = ["x86_64"]
+  }
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+data "aws_partition" "current" {}
 
 ################################################################################
 # VPC - Check existing
@@ -667,11 +736,12 @@ resource "random_password" "ssl_password_red5pro_standalone" {
 # Red5 Pro standalone server instance (AWS EC2)
 resource "aws_instance" "red5pro_standalone" {
   count                  = local.standalone ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.standalone_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_standalone_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.standalone_volume_size
@@ -682,6 +752,7 @@ resource "aws_instance" "red5pro_standalone" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -723,8 +794,16 @@ resource "aws_instance" "red5pro_standalone" {
       "export NODE_CLOUDSTORAGE_POSTPROCESSOR_ENABLE='${var.standalone_red5pro_cloudstorage_postprocessor_enable}'",
       "export NODE_CLOUDSTORAGE_AWS_BUCKET_ACL_POLICY='${var.standalone_red5pro_cloudstorage_aws_bucket_acl_policy}'",
       "export NODE_STREAM_AUTO_RECORD_ENABLE='${var.standalone_red5pro_stream_auto_record_enable}'",
+      "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_standalone}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node_apps_plugins.sh",
       "export COTURN_ENABLE='${var.standalone_red5pro_coturn_enable}'",
@@ -885,11 +964,12 @@ resource "tls_locally_signed_cert" "kafka_server_cert" {
 
 resource "aws_instance" "red5pro_kafka" {
   count                  = local.kafka_standalone_instance ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.kafka_standalone_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_kafka_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.kafka_standalone_volume_size
@@ -910,6 +990,7 @@ resource "null_resource" "red5pro_kafka" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -932,9 +1013,17 @@ resource "null_resource" "red5pro_kafka" {
       "export KAFKA_CLUSTER_ID='${random_id.kafka_cluster_id[0].b64_std}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_kafka}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_kafka_install.sh",
     ]
   }
+
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_kafka]
 }
 
@@ -959,11 +1048,12 @@ resource "random_password" "rabbitmq_erlang_cookie" {
 
 resource "aws_instance" "red5pro_rabbitmq" {
   count                  = local.rabbitmq_node_count
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.rabbitmq_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, count.index)
   vpc_security_group_ids = [aws_security_group.red5pro_rabbitmq_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
     volume_size = var.rabbitmq_volume_size
@@ -983,6 +1073,7 @@ resource "null_resource" "red5pro_rabbitmq" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1003,9 +1094,17 @@ resource "null_resource" "red5pro_rabbitmq" {
       "export RMQ_NODE_IPS='${join(",", aws_instance.red5pro_rabbitmq[*].private_ip)}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_rabbitmq}'",
+      "export NFT_DOCKER='true'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_rabbitmq_install.sh",
     ]
   }
+
   depends_on = [aws_instance.red5pro_rabbitmq]
 }
 
@@ -1129,6 +1228,52 @@ resource "aws_iam_instance_profile" "stream_manager_terraform_profile" {
 }
 
 ################################################################################
+# AWS Systems Manager (SSM) - IAM
+################################################################################
+
+# SSM access for the Stream Manager, attached to its existing role
+resource "aws_iam_role_policy_attachment" "stream_manager_ssm_policy_attachment" {
+  count      = local.cluster_or_autoscale && var.ssm_agent_enable ? 1 : 0
+  role       = aws_iam_role.stream_manager_terraform_role[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+# SSM role and instance profile for the standalone, Kafka, RabbitMQ and node image instances
+resource "aws_iam_role" "ssm_role" {
+  count = local.ssm_instance_profile_create ? 1 : 0
+  name  = "${var.name}-ssm-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = "sts:AssumeRole"
+        Effect = "Allow"
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = merge({ "Name" = "${var.name}-ssm-role" }, var.tags)
+}
+
+resource "aws_iam_role_policy_attachment" "ssm_policy_attachment" {
+  count      = local.ssm_instance_profile_create ? 1 : 0
+  role       = aws_iam_role.ssm_role[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "ssm_profile" {
+  count = local.ssm_instance_profile_create ? 1 : 0
+  name  = "${var.name}-ssm-profile"
+  role  = aws_iam_role.ssm_role[0].name
+
+  tags = merge({ "Name" = "${var.name}-ssm-profile" }, var.tags)
+}
+
+################################################################################
 # Stream manager 2.0 - (AWS EC2 instance)
 ################################################################################
 
@@ -1165,7 +1310,7 @@ resource "random_id" "node_image_suffix" {
 # Stream Manager instance 
 resource "aws_instance" "red5pro_sm" {
   count                  = local.cluster || local.autoscale ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.stream_manager_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
@@ -1236,6 +1381,8 @@ resource "aws_instance" "red5pro_sm" {
       error_message = "ERROR! Value in variable stream_manager_public_hostname must be a valid FQDN! Example: sm.example.com"
     }
   }
+
+  depends_on = [null_resource.orphan_nodes_cleanup]
 }
 
 resource "null_resource" "red5pro_sm" {
@@ -1246,6 +1393,7 @@ resource "null_resource" "red5pro_sm" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1276,9 +1424,17 @@ resource "null_resource" "red5pro_sm" {
       "export CONTAINER_REGISTRY_PASSWORD='${var.stream_manager_container_registry_password}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_stream_manager}'",
+      "export NFT_DOCKER='true'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_sm2_aws.sh",
     ]
   }
+
   depends_on = [tls_cert_request.kafka_server_csr, aws_instance.red5pro_sm, null_resource.red5pro_kafka]
 }
 
@@ -1377,6 +1533,8 @@ resource "aws_autoscaling_group" "red5pro_sm_ag" {
       target_group_arns,
     ]
   }
+
+  depends_on = [null_resource.orphan_nodes_cleanup]
 }
 
 # AWS Stream Manager autoscaling - Target group
@@ -1470,14 +1628,15 @@ resource "aws_autoscaling_attachment" "red5pro_sm_aa" {
 # Node instance for AMI (AWS EC2)
 resource "aws_instance" "red5pro_node" {
   count                  = local.cluster_or_autoscale && var.node_image_create ? 1 : 0
-  ami                    = data.aws_ami.latest_ubuntu.id
+  ami                    = local.base_image_id
   instance_type          = var.node_image_instance_type
   key_name               = local.ssh_key_name
   subnet_id              = element(local.subnet_ids, 0)
   vpc_security_group_ids = [aws_security_group.red5pro_images_sg[0].id]
+  iam_instance_profile   = local.ssm_instance_profile
 
   root_block_device {
-    volume_size = var.node_image_volume_size
+    volume_size = local.node_image_volume_size
   }
 
   connection {
@@ -1485,6 +1644,7 @@ resource "aws_instance" "red5pro_node" {
     type        = "ssh"
     user        = "ubuntu"
     private_key = local.ssh_private_key
+    script_path = local.remote_exec_script_path
   }
 
   provisioner "file" {
@@ -1503,8 +1663,17 @@ resource "aws_instance" "red5pro_node" {
       "export LICENSE_KEY='${var.red5pro_license_key}'",
       "export NODE_API_ENABLE='${var.red5pro_api_enable}'",
       "export NODE_API_KEY='${var.red5pro_api_key}'",
+      "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
+      # Rules for the ports of the node security group, baked into the node image
+      "export NFT_ENABLE='${local.image_cis}'",
+      "export NFT_ALLOWED_PORTS='${local.nft_ports_node}'",
+      "export NFT_DOCKER='false'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_nftables.sh || exit 1",
+      "export SSM_AGENT_ENABLE='${var.ssm_agent_enable}'",
+      "export AWS_REGION='${var.aws_region}'",
+      "sudo -E /home/ubuntu/red5pro-installer/r5p_config_ssm_agent.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_install_server_basic.sh",
       "sudo -E /home/ubuntu/red5pro-installer/r5p_config_node.sh",
     ]
@@ -1588,8 +1757,52 @@ resource "time_sleep" "wait_for_delete_nodegroup" {
     aws_autoscaling_attachment.red5pro_sm_aa[0],
     aws_lb_listener.red5pro_sm_http[0],
     aws_eip_association.elastic_ip_association_sm[0],
+    # Stream Manager needs its EC2 permissions until the nodes are terminated
+    aws_iam_role_policy_attachment.stream_manager_terraform_policy_attachment[0],
   ]
   destroy_duration = "120s"
+}
+
+# Terminate nodes that are still running after Stream Manager is removed, because they
+# would block the destroy of the network. The Stream Manager instance and autoscaling
+# group depend on this resource, so on destroy it runs after them (Stream Manager can't
+# launch nodes again) and before the security group, subnets and internet gateway.
+resource "null_resource" "orphan_nodes_cleanup" {
+  count = local.cluster_or_autoscale ? 1 : 0
+  triggers = {
+    AWS_REGION = var.aws_region
+    NODE_SG_ID = aws_security_group.red5pro_node_sg[0].id
+  }
+  provisioner "local-exec" {
+    when    = destroy
+    command = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_orphan_nodes.sh '${self.triggers.AWS_REGION}' '${self.triggers.NODE_SG_ID}'"
+  }
+
+  depends_on = [
+    aws_internet_gateway.red5pro_igw,
+    aws_subnet.red5pro_subnets,
+  ]
+}
+
+# Terraform skips the destroy provisioner of a tainted resource. If the node group
+# creation failed (for example nodes not ready in time), null_resource.node_group is
+# tainted and destroy would leave its nodes running. This resource has no create
+# step that can fail, so its destroy provisioner always runs. It does nothing if the
+# node group is already deleted, and can't block the destroy of a broken deployment.
+resource "null_resource" "node_group_cleanup" {
+  count = local.cluster_or_autoscale && var.node_group_create ? 1 : 0
+  triggers = {
+    SM_IP          = local.stream_manager_ip
+    R5AS_AUTH_USER = var.stream_manager_auth_user
+    R5AS_AUTH_PASS = var.stream_manager_auth_password
+  }
+  provisioner "local-exec" {
+    when       = destroy
+    on_failure = continue
+    command    = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_node_group.sh '${self.triggers.SM_IP}' '${self.triggers.R5AS_AUTH_USER}' '${self.triggers.R5AS_AUTH_PASS}'"
+  }
+
+  depends_on = [time_sleep.wait_for_delete_nodegroup[0]]
 }
 
 resource "null_resource" "node_group" {
@@ -1650,12 +1863,23 @@ resource "null_resource" "node_group" {
     command = "bash ${abspath(path.module)}/red5pro-installer/r5p_delete_node_group.sh '${self.triggers.SM_IP}' '${self.triggers.R5AS_AUTH_USER}' '${self.triggers.R5AS_AUTH_PASS}'"
   }
 
-  depends_on = [time_sleep.wait_for_delete_nodegroup[0]]
+  depends_on = [time_sleep.wait_for_delete_nodegroup[0], null_resource.node_group_cleanup[0]]
 
   lifecycle {
     precondition {
       condition     = var.node_image_create == true
       error_message = "ERROR! Node group creation requires the creation of a Node image for the node group. Please set the 'node_image_create' variable to 'true' and re-run the Terraform apply."
+    }
+    # A node volume can't be smaller than the node image. Without this check it fails only
+    # when Stream Manager launches the node. Roles with min = 0 are not in the node group.
+    precondition {
+      condition = !local.image_cis || alltrue([
+        var.node_group_origins_min == 0 || var.node_group_origins_volume_size >= local.node_image_volume_size,
+        var.node_group_edges_min == 0 || var.node_group_edges_volume_size >= local.node_image_volume_size,
+        var.node_group_transcoders_min == 0 || var.node_group_transcoders_volume_size >= local.node_image_volume_size,
+        var.node_group_relays_min == 0 || var.node_group_relays_volume_size >= local.node_image_volume_size,
+      ])
+      error_message = "ERROR! With image_type = cis_ubuntu the node_group_*_volume_size values must be at least ${local.node_image_volume_size} GB, the size of the node image volume."
     }
   }
 }
