@@ -22,8 +22,8 @@ This example Terraform module automates the infrastructure provisioning of Autos
 - Application Load Balancer for Stream Manager 2.0 instances
 - SSL certificate for Application Load Balancer. Options:
   - `none` - Load Balancer without HTTPS and SSL certificate. Only HTTP on port `80`
-  - `imported` - Load Balancer with HTTPS and imported SSL certificate to the AWS Certificate Manager. HTTP on port `80`, HTTPS on port `443`
-  - `existing` - Load Balancer with HTTPS and existing SSL certificate in the AWS Certificate Manager. HTTP on port `80`, HTTPS on port `443`
+  - `imported` - Load Balancer with HTTPS and imported SSL certificate to the AWS Certificate Manager. HTTPS on port `443` (TLS 1.2 and 1.3), HTTP on port `80` redirects to HTTPS
+  - `existing` - Load Balancer with HTTPS and existing SSL certificate in the AWS Certificate Manager. HTTPS on port `443` (TLS 1.2 and 1.3), HTTP on port `80` redirects to HTTPS
 - Red5 Pro (SM2.0) Node instance image (origins, edges, transcoders, relays)
 - Red5 Pro (SM2.0) Autoscaling Node group (origins, edges, transcoders, relays)
 
@@ -78,17 +78,14 @@ module "red5pro" {
   stream_manager_public_hostname             = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at load balancer DNS name from outputs
 
   # Stream Manager 2.0 Load Balancer HTTPS (SSL) certificate configuration
-  https_ssl_certificate = "none" # none - do not use HTTPS/SSL certificate, imported - import existing HTTPS/SSL certificate
+  https_ssl_certificate             = "existing"            # existing - use a certificate from AWS ACM, imported - import a local certificate to AWS ACM, none - HTTP only (not recommended)
+  https_ssl_certificate_domain_name = "red5pro.example.com" # Domain used to look up the certificate in AWS ACM (may be *.example.com); must cover stream_manager_public_hostname
 
-  # Example of imported HTTPS/SSL certificate configuration - please uncomment and provide your domain name, certificate and key paths
-  # https_ssl_certificate                = "imported"            # Improt local HTTPS/SSL certificate to AWS ACM
+  # Example of imported HTTPS/SSL certificate configuration - please uncomment, provide your certificate and key paths and remove the existing certificate configuration above
+  # https_ssl_certificate                = "imported"            # Import local HTTPS/SSL certificate to AWS ACM
   # https_ssl_certificate_cert_path      = "./cert.pem"          # Path to cert file
   # https_ssl_certificate_key_path       = "./privkey.pem"       # Path to privkey file
   # https_ssl_certificate_fullchain_path = "./fullchain.pem"     # Path to full chain file
-
-  # Example of existing HTTPS/SSL certificate configuration - please uncomment and provide your domain name
-  # https_ssl_certificate             = "existing"             # Use existing HTTPS/SSL certificate from AWS ACM
-  # https_ssl_certificate_domain_name = "red5pro.example.com"  # Domain used to look up the certificate in AWS ACM (may be *.example.com); must cover stream_manager_public_hostname
 
   # Red5 Pro general configuration
   red5pro_license_key = "1111-2222-3333-4444" # Red5 Pro license key (https://account.red5.net/login)

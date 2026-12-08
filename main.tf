@@ -50,6 +50,12 @@ locals {
   # it is in the router rules together with TRAEFIK_HOST.
   stream_proxy_sm_url = "${local.stream_manager_ssl == "none" ? "http" : "https"}://${local.stream_manager_ssh_ip}"
 
+  # The load balancer has an HTTPS listener, HTTP is redirected to it
+  stream_manager_lb_https = local.autoscale && contains(["imported", "existing"], var.https_ssl_certificate)
+  # null instead of false: an explicit false would replace instances whose volumes are already
+  # encrypted by the "EBS encryption by default" setting of the AWS account or by an encrypted AMI
+  ebs_encrypted = var.ebs_encrypted ? true : null
+
   # Base image for all instances, image_id overrides the lookup of image_type
   image_cis = var.image_type == "cis_ubuntu"
   # The CIS image snapshot is 15 GB, larger than the default node_image_volume_size
@@ -64,18 +70,25 @@ locals {
     for rule in var.security_group_standalone_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
     if contains(keys(local.nft_protocols), lower(rule.protocol))
   ])))
-  nft_ports_stream_manager = join(",", [
-    for rule in concat(var.security_group_stream_manager_ingress, local.stream_proxy_enable ? var.security_group_stream_proxy_ingress : []) : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
-    if contains(keys(local.nft_protocols), lower(rule.protocol))
-  ])
+  # Kafka 9092 is added by the module outside of security_group_stream_manager_ingress and security_group_kafka_ingress
+  nft_ports_stream_manager = join(",", distinct(concat(
+    [
+      for rule in concat(var.security_group_stream_manager_ingress, local.stream_proxy_enable ? var.security_group_stream_proxy_ingress : []) : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+      if contains(keys(local.nft_protocols), lower(rule.protocol))
+    ],
+    local.kafka_standalone_instance ? [] : ["tcp:9092"]
+  )))
   nft_ports_node = join(",", distinct(concat(var.nftables_red5pro_ports, [
     for rule in var.security_group_node_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
     if contains(keys(local.nft_protocols), lower(rule.protocol))
   ])))
-  nft_ports_kafka = join(",", [
-    for rule in var.security_group_kafka_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
-    if contains(keys(local.nft_protocols), lower(rule.protocol))
-  ])
+  nft_ports_kafka = join(",", distinct(concat(
+    [
+      for rule in var.security_group_kafka_ingress : "${local.nft_protocols[lower(rule.protocol)]}:${rule.from_port == rule.to_port ? rule.from_port : "${rule.from_port}-${rule.to_port}"}"
+      if contains(keys(local.nft_protocols), lower(rule.protocol))
+    ],
+    ["tcp:9092"]
+  )))
   # RabbitMQ: AMQP and the cluster ports are added by the module outside of security_group_rabbitmq_ingress
   nft_ports_rabbitmq = join(",", concat(
     [
@@ -396,6 +409,17 @@ resource "aws_vpc_security_group_ingress_rule" "red5pro_sm_ingress_ipv6" {
   to_port           = each.value.protocol == "-1" ? null : each.value.to_port
   description       = each.value.description
 }
+# Kafka in the Stream Manager compose stack: the nodes connect to the Stream Manager private IP.
+# A security group reference also covers nodes in the secondary CIDR blocks of an existing VPC.
+resource "aws_vpc_security_group_ingress_rule" "red5pro_sm_ingress_kafka" {
+  count                        = local.cluster_or_autoscale && !local.kafka_standalone_instance ? 1 : 0
+  security_group_id            = aws_security_group.red5pro_sm_sg[0].id
+  referenced_security_group_id = aws_security_group.red5pro_node_sg[0].id
+  ip_protocol                  = "tcp"
+  from_port                    = 9092
+  to_port                      = 9092
+  description                  = "Kafka from Red5 Pro nodes"
+}
 # Ports of the Red5 Pro Stream Proxy, added only when stream_proxy_enable = true
 resource "aws_vpc_security_group_ingress_rule" "red5pro_sm_stream_proxy_ingress_ipv4" {
   count             = local.stream_proxy_enable ? length(var.security_group_stream_proxy_ingress) : 0
@@ -527,6 +551,19 @@ resource "aws_vpc_security_group_ingress_rule" "red5pro_kafka_ingress_ipv6" {
   from_port         = each.value.protocol == "-1" ? null : each.value.from_port
   to_port           = each.value.protocol == "-1" ? null : each.value.to_port
   description       = each.value.description
+}
+# Kafka standalone instance: Stream Managers and nodes connect to its private IP
+resource "aws_vpc_security_group_ingress_rule" "red5pro_kafka_ingress_kafka" {
+  for_each = local.kafka_standalone_instance ? {
+    stream-manager = { security_group_id = aws_security_group.red5pro_sm_sg[0].id, description = "Kafka from Stream Managers" }
+    node           = { security_group_id = aws_security_group.red5pro_node_sg[0].id, description = "Kafka from Red5 Pro nodes" }
+  } : {}
+  security_group_id            = aws_security_group.red5pro_kafka_sg[0].id
+  referenced_security_group_id = each.value.security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 9092
+  to_port                      = 9092
+  description                  = each.value.description
 }
 resource "aws_vpc_security_group_egress_rule" "red5pro_kafka_egress_ipv4" {
   count             = local.cluster_or_autoscale ? length(var.security_group_kafka_egress) : 0
@@ -743,8 +780,14 @@ resource "aws_instance" "red5pro_standalone" {
   vpc_security_group_ids = [aws_security_group.red5pro_standalone_sg[0].id]
   iam_instance_profile   = local.ssm_instance_profile
 
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+  }
+
   root_block_device {
     volume_size = var.standalone_volume_size
+    encrypted   = local.ebs_encrypted
   }
 
   connection {
@@ -971,8 +1014,14 @@ resource "aws_instance" "red5pro_kafka" {
   vpc_security_group_ids = [aws_security_group.red5pro_kafka_sg[0].id]
   iam_instance_profile   = local.ssm_instance_profile
 
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+  }
+
   root_block_device {
     volume_size = var.kafka_standalone_volume_size
+    encrypted   = local.ebs_encrypted
   }
   tags = merge({ "Name" = "${var.name}-kafka-standalone", }, var.tags, )
 
@@ -1055,8 +1104,14 @@ resource "aws_instance" "red5pro_rabbitmq" {
   vpc_security_group_ids = [aws_security_group.red5pro_rabbitmq_sg[0].id]
   iam_instance_profile   = local.ssm_instance_profile
 
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+  }
+
   root_block_device {
     volume_size = var.rabbitmq_volume_size
+    encrypted   = local.ebs_encrypted
   }
   tags = merge({ "Name" = "${var.name}-rabbitmq-${count.index + 1}", }, var.tags, )
 
@@ -1326,6 +1381,7 @@ resource "aws_instance" "red5pro_sm" {
 
   root_block_device {
     volume_size = var.stream_manager_volume_size
+    encrypted   = local.ebs_encrypted
   }
   # Metadata for the instance
   user_data_base64 = base64gzip(<<-EOF
@@ -1486,6 +1542,7 @@ resource "aws_launch_template" "red5pro_sm_lt" {
 
     ebs {
       volume_size = var.stream_manager_volume_size
+      encrypted   = local.ebs_encrypted
     }
   }
   tag_specifications {
@@ -1575,6 +1632,7 @@ resource "aws_lb" "red5pro_sm_lb" {
   subnets            = local.subnet_ids
 
   enable_deletion_protection = false
+  drop_invalid_header_fields = true
 
   tags = merge({ "Name" = "${var.name}-sm-lb" }, var.tags, )
 
@@ -1594,18 +1652,31 @@ resource "aws_lb_listener" "red5pro_sm_http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.red5pro_sm_tg[0].arn
+    type             = local.stream_manager_lb_https ? "redirect" : "forward"
+    target_group_arn = local.stream_manager_lb_https ? null : aws_lb_target_group.red5pro_sm_tg[0].arn
+
+    dynamic "redirect" {
+      for_each = local.stream_manager_lb_https ? [1] : []
+      content {
+        port        = "443"
+        protocol    = "HTTPS"
+        status_code = "HTTP_301"
+      }
+    }
   }
+
+  # Redirect only to an existing HTTPS listener. On destroy it keeps HTTPS working until
+  # the node group is deleted, see time_sleep.wait_for_delete_nodegroup.
+  depends_on = [aws_lb_listener.red5pro_sm_https]
 }
 
 # AWS Stream Manager autoscaling - LB HTTPS listener
 resource "aws_lb_listener" "red5pro_sm_https" {
-  count             = local.autoscale && (var.https_ssl_certificate == "imported" || var.https_ssl_certificate == "existing") ? 1 : 0
+  count             = local.stream_manager_lb_https ? 1 : 0
   load_balancer_arn = aws_lb.red5pro_sm_lb[0].arn
   port              = "443"
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-2016-08"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06" # TLS 1.2 and 1.3 only
   certificate_arn   = var.https_ssl_certificate == "imported" ? aws_acm_certificate.imported_cert[0].arn : var.https_ssl_certificate == "existing" ? data.aws_acm_certificate.red5pro_sm_cert[0].arn : null
   default_action {
     type             = "forward"
@@ -1635,8 +1706,14 @@ resource "aws_instance" "red5pro_node" {
   vpc_security_group_ids = [aws_security_group.red5pro_images_sg[0].id]
   iam_instance_profile   = local.ssm_instance_profile
 
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+  }
+
   root_block_device {
     volume_size = local.node_image_volume_size
+    encrypted   = local.ebs_encrypted
   }
 
   connection {
@@ -1741,13 +1818,13 @@ resource "time_sleep" "wait_for_delete_nodegroup" {
     aws_vpc_security_group_egress_rule.red5pro_node_egress_ipv4[0],
     aws_security_group.red5pro_kafka_sg[0],
     aws_vpc_security_group_ingress_rule.red5pro_kafka_ingress_ipv4[0],
-    aws_vpc_security_group_ingress_rule.red5pro_kafka_ingress_ipv4[1],
+    aws_vpc_security_group_ingress_rule.red5pro_kafka_ingress_kafka,
     aws_vpc_security_group_egress_rule.red5pro_kafka_egress_ipv4[0],
     aws_security_group.red5pro_sm_sg[0],
     aws_vpc_security_group_ingress_rule.red5pro_sm_ingress_ipv4[0],
     aws_vpc_security_group_ingress_rule.red5pro_sm_ingress_ipv4[1],
     aws_vpc_security_group_ingress_rule.red5pro_sm_ingress_ipv4[2],
-    aws_vpc_security_group_ingress_rule.red5pro_sm_ingress_ipv4[3],
+    aws_vpc_security_group_ingress_rule.red5pro_sm_ingress_kafka[0],
     aws_vpc_security_group_egress_rule.red5pro_sm_egress_ipv4[0],
     aws_internet_gateway.red5pro_igw[0],
     aws_route.red5pro_route[0],
@@ -1756,6 +1833,7 @@ resource "time_sleep" "wait_for_delete_nodegroup" {
     aws_autoscaling_group.red5pro_sm_ag[0],
     aws_autoscaling_attachment.red5pro_sm_aa[0],
     aws_lb_listener.red5pro_sm_http[0],
+    aws_lb_listener.red5pro_sm_https[0],
     aws_eip_association.elastic_ip_association_sm[0],
     # Stream Manager needs its EC2 permissions until the nodes are terminated
     aws_iam_role_policy_attachment.stream_manager_terraform_policy_attachment[0],

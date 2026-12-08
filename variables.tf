@@ -214,7 +214,7 @@ variable "standalone_red5pro_cloudstorage_postprocessor_enable" {
 variable "standalone_red5pro_cloudstorage_aws_bucket_acl_policy" {
   description = "Red5 Pro server cloud storage - AWS bucket ACL policy (S3 Bucket). Example: none, public-read, authenticated-read, private, public-read-write"
   type        = string
-  default     = "public-read"
+  default     = "private"
 }
 variable "standalone_red5pro_stream_auto_record_enable" {
   description = "Red5 Pro server - enable/disable broadcast stream auto record"
@@ -462,6 +462,11 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+variable "ebs_encrypted" {
+  description = "Encrypt the root volumes of all instances with the default EBS KMS key of the AWS account. The node image and the Stream Manager image are encrypted too, so the autoscaling nodes and Stream Managers also get encrypted volumes. Set it before the first deployment: changing it later replaces the instances, and a cluster or autoscale deployment must be destroyed and deployed again. false - use the EBS encryption by default setting of the AWS account"
+  type        = bool
+  default     = false
+}
 variable "vpc_cidr_block" {
   description = "CIDR block for the VPC"
   type        = string
@@ -474,7 +479,7 @@ variable "vpc_public_subnets" {
 }
 
 variable "security_group_stream_manager_ingress" {
-  description = "Security group for Stream Managers - ingress"
+  description = "Security group for Stream Managers - ingress. Kafka port 9092 is always allowed from the node security group when Kafka runs on the Stream Manager instance"
   type = list(object({
     description     = string
     from_port       = string
@@ -504,14 +509,6 @@ variable "security_group_stream_manager_ingress" {
       description     = "HTTPS"
       from_port       = "443"
       to_port         = "443"
-      protocol        = "tcp"
-      cidr_block      = "0.0.0.0/0"
-      ipv6_cidr_block = "::/0"
-    },
-    {
-      description     = "Kafka"
-      from_port       = "9092"
-      to_port         = "9092"
       protocol        = "tcp"
       cidr_block      = "0.0.0.0/0"
       ipv6_cidr_block = "::/0"
@@ -588,7 +585,7 @@ variable "security_group_stream_proxy_ingress" {
 }
 
 variable "security_group_kafka_ingress" {
-  description = "Security group for Kafka standalone instance - ingress"
+  description = "Security group for Kafka standalone instance - ingress. Kafka port 9092 is always allowed from the Stream Manager and node security groups"
   type = list(object({
     description     = string
     from_port       = string
@@ -602,14 +599,6 @@ variable "security_group_kafka_ingress" {
       description     = "SSH"
       from_port       = "22"
       to_port         = "22"
-      protocol        = "tcp"
-      cidr_block      = "0.0.0.0/0"
-      ipv6_cidr_block = "::/0"
-    },
-    {
-      description     = "Kafka"
-      from_port       = "9092"
-      to_port         = "9092"
       protocol        = "tcp"
       cidr_block      = "0.0.0.0/0"
       ipv6_cidr_block = "::/0"

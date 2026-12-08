@@ -123,6 +123,7 @@ module "red5pro" {
 
   # Base image and hardening configuration
   image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  ebs_encrypted             = false    # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
