@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: ci-terraform
+    runs-on: ubuntu-latest
+    env:
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.tf-plugin-cache
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.14.3
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: tf-plugins-${{ runner.os }}-${{ hashFiles('**/*.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff
+      - name: terraform validate
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          rc=0
+          for dir in . examples/*/; do
+            echo "::group::$dir"
+            # Examples point path_to_red5pro_build at a local zip checked by fileexists().
+            if [ "$dir" != "." ]; then
+              zip=$(sed -nE 's/^[[:space:]]*path_to_red5pro_build[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "${dir}main.tf" | head -n 1)
+              if [ -n "$zip" ]; then touch "${dir}${zip}"; fi
+            fi
+            if ! (cd "$dir" && terraform init -backend=false -input=false -no-color >/dev/null && terraform validate -no-color); then
+              echo "::error::terraform validate failed in $dir"
+              rc=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$rc"
+
+  shellcheck:
+    name: ci-shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck (severity warning)
+        run: |
+          mapfile -t files < <(git ls-files '*.sh')
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0 -S warning -f gcc "${files[@]}"
+
+  yaml:
+    name: ci-yaml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: yamllint
+        run: pipx run yamllint==1.38.0 -f github .
+
+  actionlint:
+    name: ci-actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color

@@ -191,11 +191,11 @@ config_user() {
         return
     fi
     log_i "Configure vhost $RMQ_VHOST and user $RMQ_USER"
-    if ! rmqctl -q list_vhosts name | grep -qx "$RMQ_VHOST"; then
+    if ! grep -qx "$RMQ_VHOST" <<< "$(rmqctl -q list_vhosts name)"; then
         rmqctl add_vhost "$RMQ_VHOST" --description "$RMQ_VHOST_DESCRIPTION"
     fi
 
-    if rmqctl -q list_users | awk '{print $1}' | grep -qx "$RMQ_USER"; then
+    if grep -qx "$RMQ_USER" <<< "$(rmqctl -q list_users | awk '{print $1}')"; then
         rmqctl change_password "$RMQ_USER" "$RMQ_PASSWORD"
     else
         rmqctl add_user "$RMQ_USER" "$RMQ_PASSWORD"
@@ -204,7 +204,7 @@ config_user() {
     rmqctl set_permissions -p "$RMQ_VHOST" "$RMQ_USER" ".*" ".*" ".*"
     rmqctl set_permissions -p / "$RMQ_USER" ".*" ".*" ".*"
 
-    if rmqctl -q list_users | awk '{print $1}' | grep -qx guest; then
+    if grep -qx guest <<< "$(rmqctl -q list_users | awk '{print $1}')"; then
         rmqctl delete_user guest
     fi
 
