@@ -14,6 +14,7 @@
 # CONTAINER_REGISTRY_USER=""
 # CONTAINER_REGISTRY_PASSWORD=""
 # STREAM_PROXY_ENABLE=""
+# SWAGGER_ENABLE=""
 
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -225,6 +226,18 @@ config_sm() {
             create_stream_proxy_certs
         else
             log_e "File $CURRENT_DIRECTORY/docker-compose.stream-proxy.yml not found"
+            ls -la "$CURRENT_DIRECTORY/"
+            exit 1
+        fi
+    fi
+
+    if [ "$SWAGGER_ENABLE" == "false" ]; then
+        log_i "SWAGGER_ENABLE=false - layering docker-compose.no-swagger.yml"
+        if [ -f "$CURRENT_DIRECTORY/docker-compose.no-swagger.yml" ]; then
+            cp "$CURRENT_DIRECTORY/docker-compose.no-swagger.yml" "$SM_HOME/"
+            compose_files="$compose_files:docker-compose.no-swagger.yml"
+        else
+            log_e "File $CURRENT_DIRECTORY/docker-compose.no-swagger.yml not found"
             ls -la "$CURRENT_DIRECTORY/"
             exit 1
         fi

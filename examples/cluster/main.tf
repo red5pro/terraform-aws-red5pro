@@ -52,6 +52,11 @@ module "red5pro" {
   stream_manager_intent_user      = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password  = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version          = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable  = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable  = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable   = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable   = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname  = "sm.example.com"           # Required: public FQDN for Traefik, admin UI, and HTTPS URLs (not a wildcard). Point DNS A record at the Stream Manager Elastic IP from outputs.
 
   # Stream Manager Elastic IP configuration
@@ -123,9 +128,11 @@ module "red5pro" {
 
   # Base image and hardening configuration
   image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  ebs_encrypted             = false    # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

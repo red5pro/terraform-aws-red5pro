@@ -441,13 +441,16 @@ services:
       - "./certs:/certs"
       - /var/run/docker.sock:/var/run/docker.sock
     labels:
-      traefik.enable: true
+      # The dashboard is the only route of this container, false removes it
+      traefik.enable: ${TRAEFIK_DASHBOARD_ENABLE:-true}
       traefik.http.routers.traefik-ui.entrypoints: web
       traefik.http.routers.traefik-ui.rule: PathPrefix(`/dashboard`) || PathPrefix(`/api`)
       traefik.http.services.traefik-ui.loadbalancer.server.port: 8080
     logging: *logging-config
 
   as-testbeds:
+     deploy:
+       replicas: ${AS_TESTBEDS_REPLICAS:-1}
      image: ${CONTAINER_REGISTRY:-docker.io/red5pro}/as-testbed:${AS_TESTBED_VERSION:-${AS_VERSION:-latest}}
      restart: unless-stopped
      depends_on:
@@ -482,6 +485,8 @@ services:
       driver: none # disable logging
 
   as-debug-ui:
+    deploy:
+      replicas: ${AS_DEBUG_UI_REPLICAS:-1}
     image: ${CONTAINER_REGISTRY:-docker.io/red5pro}/as-debug-ui:${AS_VERSION:-latest}
     restart: unless-stopped
     labels:

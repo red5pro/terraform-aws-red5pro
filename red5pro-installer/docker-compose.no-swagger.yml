@@ -1,0 +1,19 @@
+---
+# Loaded via COMPOSE_FILE (see config_sm() in r5p_install_sm2_aws.sh) only when
+# SWAGGER_ENABLE=false. Hides the Swagger UI and the OpenAPI docs of the API
+# services: a router with a higher priority catches their paths and sends them
+# to a path that does not exist, so they return 404.
+#
+# Don't use SPRINGDOC_SWAGGER_UI_ENABLED=false or SPRINGDOC_API_DOCS_ENABLED=false
+# for this: the as-* services don't start with them (missing springdoc bean).
+#
+# The router has no entrypoints label on purpose, so it works on both "web" and,
+# with docker-compose.ssl.yml, "websecure".
+
+services:
+  as-admin:
+    labels:
+      traefik.http.routers.no-swagger.rule: "PathPrefix(`/swagger-ui`) || PathRegexp(`^/as/v[0-9]+/(admin|autoscale|auth|streams)/+(v3(/|;|$$)|swagger-ui|webjars)`)"
+      traefik.http.routers.no-swagger.priority: 2000
+      traefik.http.routers.no-swagger.middlewares: no-swagger@docker
+      traefik.http.middlewares.no-swagger.replacepath.path: /v3/not-found # as-admin needs no login for /v3, other unknown paths return 401

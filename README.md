@@ -137,9 +137,9 @@ The CIS image runs nftables with a default drop policy. With `image_type = "cis_
 | Instance | Ports |
 |---|---|
 | Standalone | `nftables_red5pro_ports`, plus `security_group_standalone_ingress` |
-| Stream Manager | `security_group_stream_manager_ingress`, plus `security_group_stream_proxy_ingress` with `stream_proxy_enable` |
+| Stream Manager | `security_group_stream_manager_ingress`, plus `security_group_stream_proxy_ingress` with `stream_proxy_enable`, and Kafka `9092` if Kafka runs on the Stream Manager |
 | Node image (all autoscaling nodes) | `nftables_red5pro_ports`, plus `security_group_node_ingress` |
-| Kafka | `security_group_kafka_ingress` |
+| Kafka | `security_group_kafka_ingress` and Kafka `9092` |
 | RabbitMQ | `security_group_rabbitmq_ingress`, AMQP `5672` and the cluster ports with `rabbitmq_mode = "cluster"` |
 
 `nftables_red5pro_ports` holds the default Red5 Pro ports: TCP 80, 443, 1935 (RTMP), 3478 (TURN/STUN), 5080, 8554 (RTSP) and UDP 3478, 40000-65535 (WebRTC). Override it to change them. Format: `protocol:port` or `protocol:from-to`.
@@ -160,6 +160,47 @@ Set `ssm_agent_enable` before the first deployment. Enabling it later attaches t
 ### Default landing page (`red5pro_landing_page_hide`)
 
 With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.jsp` or `index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
+
+### Hide the web pages
+
+By default all pages stay available. These variables apply when the servers are deployed. Changing them later does not change existing instances.
+
+**Red5 Pro server (`red5pro_web_pages_hide`).** With `true`, on the standalone server and the node image:
+
+- These webapps are removed: `webrtcexamples`, `moqexamples`, `videobandwidth`, `testintegration`, `inspector` and all `truetime` webapps.
+- In the `root` and `live` webapps only `WEB-INF` (and `live/streams`) stays. The landing page, the admin console and the testbed pages return 404, so `red5pro_landing_page_hide` is not needed.
+- Streaming, the Red5 Pro API and recordings keep working.
+
+`standalone_red5pro_inspector_enable = true` can't be combined with it. `standalone_red5pro_brew_mixer_enable = true` still adds the `brewmixer` webapp with its pages.
+
+**Stream Manager.** Set these to `false` to hide all its web pages. The Stream Manager API keeps working:
+
+| Variable | What `false` turns off |
+|---|---|
+| `stream_manager_admin_ui_enable` | Admin UI (`/as-admin-ui`) |
+| `stream_manager_debug_ui_enable` | Debug UI, which serves the root path. The root path then returns 404 |
+| `stream_manager_testbed_enable` | Testbed (`/red5`) |
+| `stream_manager_swagger_enable` | Swagger UI (`/swagger-ui`) and the OpenAPI docs of the API (`/as/v1/*/v3/api-docs`) |
+| `stream_manager_dashboard_enable` | Traefik dashboard (`/dashboard`) and Traefik API (`/api`), which have no login |
+
+## Security defaults
+
+- **Instance metadata:** all instances created by this module require IMDSv2.
+- **Kafka:** port `9092` is open only for the security groups of the nodes and, with a standalone Kafka instance, the Stream Managers. Other clients need their own rule in `security_group_kafka_ingress` (standalone Kafka) or `security_group_stream_manager_ingress` (Kafka on the Stream Manager).
+- **Load balancer (autoscale):** with `https_ssl_certificate` set to `imported` or `existing`, HTTP redirects to HTTPS and only TLS 1.2 and 1.3 are accepted. Headers with invalid names are dropped; valid characters are letters, digits and hyphens, so a header name with an underscore is dropped too.
+- **Cloud storage (standalone):** `standalone_red5pro_cloudstorage_aws_bucket_acl_policy` is `private` by default.
+- **Volume encryption:** `ebs_encrypted = true` encrypts the root volumes of all instances and the images made from them, including the autoscaling Stream Managers. Stream Manager 2.0 encrypts the volumes of the autoscaling nodes itself, with both values. `ebs_encrypted` uses the default EBS KMS key of the AWS account. If that is a customer managed key, its key policy must allow the Stream Manager role and, for autoscale, the `AWSServiceRoleForAutoScaling` role to use it. With `false` (default) the account setting "EBS encryption by default" applies.
+
+> **WARNING:** set `ebs_encrypted` before the first deployment. Changing it later replaces the instances, and all data on their volumes is lost, including Kafka and local recordings. Don't change it on a running `cluster` or `autoscale` deployment: the new Stream Manager, Kafka and RabbitMQ instances would not be configured, because their install steps only run on the first deployment. Run `terraform destroy`, change the value and deploy again.
+
+### Upgrading from 2.6.0 or older
+
+The first `terraform apply` changes existing deployments in place, no instance is replaced by these changes. Check before you upgrade:
+
+- **Kafka `9092` is closed for the internet.** Custom `security_group_*_ingress` lists are not changed, remove a `9092` rule for `0.0.0.0/0` from them yourself. Nodes that don't use the `<name>-node-sg` security group (for example, a node group created manually with another group) need their own rule.
+- **Autoscale: HTTP clients are redirected (301).** Many HTTP clients turn a redirected `POST` into a `GET`, so API clients must use `https://` directly. Clients that only support TLS 1.0 or 1.1 can't connect anymore. Terraform can show the warning `Invalid Attribute Combination` for `aws_lb_listener.red5pro_sm_http` during this one apply, it can be ignored.
+- **Standalone: new recordings in S3 are private** on servers deployed with the new default. To keep public recordings, set `standalone_red5pro_cloudstorage_aws_bucket_acl_policy = "public-read"`. Servers that already exist keep their setting.
+- **Software that still uses IMDSv1** on the standalone, Kafka or RabbitMQ instances (for example, your own scripts or old AWS SDKs) must be updated to IMDSv2.
 
 ## Destroying a cluster or autoscale deployment
 
@@ -278,7 +319,7 @@ module "red5pro" {
   standalone_red5pro_cloudstorage_aws_bucket_name        = "s3-bucket-example-name"                  # AWS bucket name for Red5 Pro cloud storage (S3 Bucket)
   standalone_red5pro_cloudstorage_aws_region             = "us-east-1"                               # AWS region for Red5 Pro cloud storage  (S3 Bucket)
   standalone_red5pro_cloudstorage_postprocessor_enable   = false                                     # true - enable Red5 Pro server postprocessor, false - disable Red5 Pro server postprocessor (https://www.red5.net/docs/special/cloudstorage-plugin/server-configuration/)
-  standalone_red5pro_cloudstorage_aws_bucket_acl_policy  = "public-read"                             # AWS bucket ACL policy for Red5 Pro cloud storage (S3 Bucket) Example: none, public-read, authenticated-read, private, public-read-write
+  standalone_red5pro_cloudstorage_aws_bucket_acl_policy  = "private"                                 # AWS bucket ACL policy for Red5 Pro cloud storage (S3 Bucket) Example: none, public-read, authenticated-read, private, public-read-write
   standalone_red5pro_stream_auto_record_enable           = false                                     # true - enable Red5 Pro server broadcast stream auto record, false - disable Red5 Pro server broadcast stream auto record
   standalone_red5pro_coturn_enable                       = false                                     # true - enable customized Coturn configuration for Red5Pro server, false - disable customized Coturn configuration for Red5Pro server (https://www.red5.net/docs/installation/turn-stun/turnstun/)
   standalone_red5pro_coturn_address                      = "stun:1.2.3.4:3478"                       # Customized coturn address for Red5Pro server (https://www.red5.net/docs/installation/turn-stun/turnstun/)
@@ -289,9 +330,11 @@ module "red5pro" {
 
   # Base image and hardening configuration
   image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  ebs_encrypted             = false    # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
@@ -390,6 +433,11 @@ module "red5pro" {
   stream_manager_intent_user      = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password  = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version          = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable  = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable  = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable   = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable   = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname  = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at Stream Manager Elastic IP from outputs
 
   # Stream Manager Elastic IP configuration
@@ -461,9 +509,11 @@ module "red5pro" {
 
   # Base image and hardening configuration
   image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  ebs_encrypted             = false    # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
@@ -505,8 +555,8 @@ Set **`stream_manager_public_hostname`** to the DNS name clients use (e.g. `sm.e
 - Application Load Balancer for Stream Manager 2.0 instances.
 - SSL certificate for Application Load Balancer. Options:
   - `none` - Load Balancer without HTTPS and SSL certificate. Only HTTP on port `80`
-  - `imported` - Load Balancer with HTTPS and imported SSL certificate to the AWS Certificate Manager. HTTP on port `80`, HTTPS on port `443`
-  - `existing` - Load Balancer with HTTPS and existing SSL certificate in the AWS Certificate Manager. HTTP on port `80`, HTTPS on port `443`
+  - `imported` - Load Balancer with HTTPS and imported SSL certificate to the AWS Certificate Manager. HTTPS on port `443` (TLS 1.2 and 1.3), HTTP on port `80` redirects to HTTPS
+  - `existing` - Load Balancer with HTTPS and existing SSL certificate in the AWS Certificate Manager. HTTPS on port `443` (TLS 1.2 and 1.3), HTTP on port `80` redirects to HTTPS
 - Red5 Pro (SM2.0) node instance image (origins, edges, transcoders, relays)
 - Red5 Pro (SM2.0) Autoscaling node group (origins, edges, transcoders, relays)
   
@@ -567,20 +617,22 @@ module "red5pro" {
   stream_manager_intent_user                  = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password              = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version                      = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable              = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable              = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable               = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable               = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable             = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname             = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at load balancer DNS name from outputs
 
   # Stream Manager 2.0 Load Balancer HTTPS (SSL) certificate configuration
-  https_ssl_certificate = "none" # none - do not use HTTPS/SSL certificate, imported - import existing HTTPS/SSL certificate
+  https_ssl_certificate             = "existing"            # existing - use a certificate from AWS ACM, imported - import a local certificate to AWS ACM, none - HTTP only (not recommended)
+  https_ssl_certificate_domain_name = "red5pro.example.com" # Domain used to look up the certificate in AWS ACM (may be *.example.com); must cover stream_manager_public_hostname
 
-  # Example of imported HTTPS/SSL certificate configuration - please uncomment and provide your domain name, certificate and key paths
-  # https_ssl_certificate                = "imported"            # Improt local HTTPS/SSL certificate to AWS ACM
+  # Example of imported HTTPS/SSL certificate configuration - please uncomment, provide your certificate and key paths and remove the existing certificate configuration above
+  # https_ssl_certificate                = "imported"            # Import local HTTPS/SSL certificate to AWS ACM
   # https_ssl_certificate_cert_path      = "./cert.pem"          # Path to cert file
   # https_ssl_certificate_key_path       = "./privkey.pem"       # Path to privkey file
   # https_ssl_certificate_fullchain_path = "./fullchain.pem"     # Path to full chain file
-
-  # Example of existing HTTPS/SSL certificate configuration - please uncomment and provide your domain name
-  # https_ssl_certificate             = "existing"             # Use existing HTTPS/SSL certificate from AWS ACM
-  # https_ssl_certificate_domain_name = "red5pro.example.com"  # Domain used to look up the certificate in AWS ACM (may be *.example.com); must cover stream_manager_public_hostname
 
   # Red5 Pro general configuration
   red5pro_license_key = "1111-2222-3333-4444" # Red5 Pro license key (https://account.red5.net/login)
@@ -635,9 +687,11 @@ module "red5pro" {
 
   # Base image and hardening configuration
   image_type                = "ubuntu" # Base image for all instances: ubuntu - Canonical Ubuntu (ubuntu_version), cis_ubuntu - CIS Hardened Image Level 1 on Ubuntu 22.04 LTS (AWS Marketplace subscription required)
+  ebs_encrypted             = false    # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

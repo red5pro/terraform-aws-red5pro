@@ -2,6 +2,7 @@
 ############################################################################################################
 # Before start this script you need copy red5pro-server-build.zip into the same folder with this script!!!
 # Optional: NODE_LANDING_PAGE_HIDE="true" - replace the landing page (webapps/root/index.jsp, index.html) with an empty page
+# Optional: NODE_WEB_PAGES_HIDE="true" - remove the test and demo webapps and all web pages of the root and live webapps
 ############################################################################################################
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_SUSPEND=1
@@ -331,6 +332,9 @@ config_red5pro_api(){
 # webapp stays: its WEB-INF is used by other features (e.g. the Social Pusher configuration).
 # The original page is kept outside of webapps, where it is not served.
 config_landing_page(){
+    if [[ "$NODE_WEB_PAGES_HIDE" == "true" ]]; then
+        return # config_web_pages removes the landing page
+    fi
     if [[ "$NODE_LANDING_PAGE_HIDE" != "true" ]]; then
         log_i "Red5Pro default landing page - keep"
         return
@@ -364,6 +368,23 @@ EOF
     if [ "$hidden" -eq 0 ]; then
         log_w "No index.jsp or index.html in $root_dir, nothing to hide"
     fi
+}
+
+# Remove the test and demo webapps and the web pages of root and live. The root and live webapps
+# stay: their WEB-INF holds the app configuration and the classes used for streaming.
+config_web_pages(){
+    if [[ "$NODE_WEB_PAGES_HIDE" != "true" ]]; then
+        log_i "Red5Pro web pages - keep"
+        return
+    fi
+    log_i "Red5Pro web pages - remove the test and demo webapps and the pages of root and live"
+
+    local webapps_dir="$RED5_HOME/webapps"
+
+    rm -rf "$webapps_dir"/{webrtcexamples,moqexamples,videobandwidth,testintegration,inspector}
+    rm -rf "$webapps_dir"/truetime "$webapps_dir"/truetime-*
+    find "$webapps_dir/root" -mindepth 1 -maxdepth 1 ! -name WEB-INF -exec rm -rf {} +
+    find "$webapps_dir/live" -mindepth 1 -maxdepth 1 ! -name WEB-INF ! -name streams -exec rm -rf {} +
 }
 
 # Use Google DNS instead of the default VPC resolver, which can be slow or
@@ -405,3 +426,4 @@ install_ffmpeg
 linux_optimization
 config_red5pro_api
 config_landing_page
+config_web_pages
