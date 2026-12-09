@@ -838,6 +838,7 @@ resource "aws_instance" "red5pro_standalone" {
       "export NODE_CLOUDSTORAGE_AWS_BUCKET_ACL_POLICY='${var.standalone_red5pro_cloudstorage_aws_bucket_acl_policy}'",
       "export NODE_STREAM_AUTO_RECORD_ENABLE='${var.standalone_red5pro_stream_auto_record_enable}'",
       "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
+      "export NODE_WEB_PAGES_HIDE='${var.red5pro_web_pages_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
       "export NFT_ENABLE='${local.image_cis}'",
@@ -876,6 +877,10 @@ resource "aws_instance" "red5pro_standalone" {
 
   lifecycle {
     ignore_changes = [ami]
+    precondition {
+      condition     = !(var.red5pro_web_pages_hide && var.standalone_red5pro_inspector_enable)
+      error_message = "ERROR! standalone_red5pro_inspector_enable = true can't be used with red5pro_web_pages_hide = true, which removes the inspector webapp"
+    }
     precondition {
       condition     = fileexists(var.path_to_red5pro_build) == true
       error_message = "ERROR! Value in variable path_to_red5pro_build must be a valid! Example: /home/ubuntu/terraform-aws-red5pro/red5pro-server-0.0.0.b0-release.zip"
@@ -1465,6 +1470,10 @@ resource "null_resource" "red5pro_sm" {
       <<-EOT
       sudo tee -a /usr/local/stream-manager/.env <<'EOM'
       KAFKA_REPLICAS=${local.kafka_on_sm_replicas}
+      AS_ADMIN_UI_REPLICAS=${var.stream_manager_admin_ui_enable ? 1 : 0}
+      AS_DEBUG_UI_REPLICAS=${var.stream_manager_debug_ui_enable ? 1 : 0}
+      AS_TESTBEDS_REPLICAS=${var.stream_manager_testbed_enable ? 1 : 0}
+      TRAEFIK_DASHBOARD_ENABLE=${var.stream_manager_dashboard_enable}
       KAFKA_IP=${local.kafka_ip}
       TRAEFIK_IP=${local.stream_manager_ssh_ip}
       ${local.stream_proxy_enable ? "STREAM_PROXY_VERSION=${var.stream_proxy_version}\nR5SP_STREAM_MANAGER_URL=${local.stream_proxy_sm_url}" : ""}
@@ -1473,6 +1482,7 @@ resource "null_resource" "red5pro_sm" {
       ,
       "export SM_SSL='${local.stream_manager_ssl}'",
       "export STREAM_PROXY_ENABLE='${local.stream_proxy_enable}'",
+      "export SWAGGER_ENABLE='${var.stream_manager_swagger_enable}'",
       "export SM_STANDALONE='${local.stream_manager_standalone}'",
       "export KAFKA_REPLICAS='${local.kafka_on_sm_replicas}'",
       "export CONTAINER_REGISTRY='${var.stream_manager_container_registry}'",
@@ -1741,6 +1751,7 @@ resource "aws_instance" "red5pro_node" {
       "export NODE_API_ENABLE='${var.red5pro_api_enable}'",
       "export NODE_API_KEY='${var.red5pro_api_key}'",
       "export NODE_LANDING_PAGE_HIDE='${var.red5pro_landing_page_hide}'",
+      "export NODE_WEB_PAGES_HIDE='${var.red5pro_web_pages_hide}'",
       "cd /home/ubuntu/red5pro-installer/",
       "sudo chmod +x /home/ubuntu/red5pro-installer/*.sh",
       # Rules for the ports of the node security group, baked into the node image

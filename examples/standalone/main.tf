@@ -88,6 +88,7 @@ module "red5pro" {
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

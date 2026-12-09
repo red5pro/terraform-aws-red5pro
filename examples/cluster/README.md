@@ -60,6 +60,11 @@ module "red5pro" {
   stream_manager_intent_user      = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password  = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version          = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable  = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable  = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable   = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable   = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname  = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at Stream Manager Elastic IP from outputs
 
   # Stream Manager Elastic IP configuration
@@ -129,7 +134,8 @@ module "red5pro" {
   node_group_relays_instance_type      = "t3.medium" # Instance type for Relays
   node_group_relays_volume_size        = 16          # Volume size for Relays
 
-  ebs_encrypted = false # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
+  ebs_encrypted          = false # Encrypt the root volumes of all instances and images. Set it before the first deployment, changing it later replaces the instances
+  red5pro_web_pages_hide = false # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

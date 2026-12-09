@@ -161,6 +161,28 @@ Set `ssm_agent_enable` before the first deployment. Enabling it later attaches t
 
 With `red5pro_landing_page_hide = true` the default Red5 Pro landing page (`webapps/root/index.jsp` or `index.html`) is replaced by an empty HTML page on the standalone server and the node image. The `root` webapp stays in place, other features use its configuration. The original page is kept in `/usr/local/red5pro/landing-page-backup/`.
 
+### Hide the web pages
+
+By default all pages stay available. These variables apply when the servers are deployed. Changing them later does not change existing instances.
+
+**Red5 Pro server (`red5pro_web_pages_hide`).** With `true`, on the standalone server and the node image:
+
+- These webapps are removed: `webrtcexamples`, `moqexamples`, `videobandwidth`, `testintegration`, `inspector` and all `truetime` webapps.
+- In the `root` and `live` webapps only `WEB-INF` (and `live/streams`) stays. The landing page, the admin console and the testbed pages return 404, so `red5pro_landing_page_hide` is not needed.
+- Streaming, the Red5 Pro API and recordings keep working.
+
+`standalone_red5pro_inspector_enable = true` can't be combined with it. `standalone_red5pro_brew_mixer_enable = true` still adds the `brewmixer` webapp with its pages.
+
+**Stream Manager.** Set these to `false` to hide all its web pages. The Stream Manager API keeps working:
+
+| Variable | What `false` turns off |
+|---|---|
+| `stream_manager_admin_ui_enable` | Admin UI (`/as-admin-ui`) |
+| `stream_manager_debug_ui_enable` | Debug UI, which serves the root path. The root path then returns 404 |
+| `stream_manager_testbed_enable` | Testbed (`/red5`) |
+| `stream_manager_swagger_enable` | Swagger UI (`/swagger-ui`) and the OpenAPI docs of the API (`/as/v1/*/v3/api-docs`) |
+| `stream_manager_dashboard_enable` | Traefik dashboard (`/dashboard`) and Traefik API (`/api`), which have no login |
+
 ## Security defaults
 
 - **Instance metadata:** all instances created by this module require IMDSv2.
@@ -312,6 +334,7 @@ module "red5pro" {
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
@@ -410,6 +433,11 @@ module "red5pro" {
   stream_manager_intent_user      = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password  = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version          = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable  = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable  = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable   = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable   = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname  = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at Stream Manager Elastic IP from outputs
 
   # Stream Manager Elastic IP configuration
@@ -485,6 +513,7 @@ module "red5pro" {
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {
@@ -588,6 +617,11 @@ module "red5pro" {
   stream_manager_intent_user                  = "intent_admin"             # Stream Manager 2.0 intent API user name
   stream_manager_intent_password              = ""                         # Stream Manager 2.0 intent API password (generated when empty)
   stream_manager_version                      = "latest"                   # Stream Manager 2.0 docker images version (latest, 14.1.0, 14.1.1, etc.) - https://hub.docker.com/r/red5pro/as-admin/tags
+  stream_manager_admin_ui_enable              = true                       # true - run the Stream Manager 2.0 admin UI, false - its pages return 404
+  stream_manager_debug_ui_enable              = true                       # true - run the Stream Manager 2.0 debug UI, which serves the root path, false - the root path returns 404
+  stream_manager_testbed_enable               = true                       # true - run the Stream Manager 2.0 testbed, false - its pages return 404
+  stream_manager_swagger_enable               = true                       # true - serve the Swagger UI and the OpenAPI docs, false - turn them off
+  stream_manager_dashboard_enable             = true                       # true - serve the Traefik dashboard (it has no login), false - it returns 404
   stream_manager_public_hostname             = "sm.example.com"           # Required: FQDN for Traefik / admin UI / HTTPS URLs; point DNS at load balancer DNS name from outputs
 
   # Stream Manager 2.0 Load Balancer HTTPS (SSL) certificate configuration
@@ -657,6 +691,7 @@ module "red5pro" {
   image_id                  = ""       # Optional AMI ID override for all instances. Example: ami-001f51a9ee429e2ac
   ssm_agent_enable          = false    # true - install the AWS SSM agent and attach the AmazonSSMManagedInstanceCore policy to the instance profiles
   red5pro_landing_page_hide = false    # true - replace the default Red5 Pro landing page with an empty page
+  red5pro_web_pages_hide    = false    # true - remove the test and demo webapps and all web pages of the root and live webapps, the root path returns 404
 
   # Red5 Pro tags configuration - it will be added to all Red5 Pro resources
   tags = {

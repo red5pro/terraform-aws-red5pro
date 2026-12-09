@@ -1057,6 +1057,11 @@ variable "red5pro_landing_page_hide" {
   type        = bool
   default     = false
 }
+variable "red5pro_web_pages_hide" {
+  description = "Remove the Red5 Pro test and demo webapps (webrtcexamples, moqexamples, videobandwidth, testintegration, inspector, truetime*) and all web pages of the root and live webapps on the standalone server and the autoscaling node image. Includes red5pro_landing_page_hide: the root path returns 404. Streaming and the Red5 Pro API are not affected."
+  type        = bool
+  default     = false
+}
 # Extra configuration for Red5 Pro autoscaling nodes
 variable "node_config_webhooks" {
   description = "Webhooks configuration - (Optional) https://www.red5.net/docs/special/webhooks/overview/"
@@ -1153,6 +1158,31 @@ variable "stream_manager_version" {
   description = "value to set the version for Stream Manager 2.0"
   type        = string
   default     = "latest"
+}
+variable "stream_manager_admin_ui_enable" {
+  description = "Run the Stream Manager 2.0 admin UI (as-admin-ui container). false - its pages return 404, the Stream Manager API keeps working"
+  type        = bool
+  default     = true
+}
+variable "stream_manager_debug_ui_enable" {
+  description = "Run the Stream Manager 2.0 debug UI (as-debug-ui container), which serves the root path. false - the root path returns 404, the Stream Manager API keeps working"
+  type        = bool
+  default     = true
+}
+variable "stream_manager_testbed_enable" {
+  description = "Run the Stream Manager 2.0 testbed (as-testbeds container). false - its pages return 404, the Stream Manager API keeps working"
+  type        = bool
+  default     = true
+}
+variable "stream_manager_swagger_enable" {
+  description = "Serve the Swagger UI and the OpenAPI docs of the Stream Manager 2.0 API. false - they are turned off, the Stream Manager API keeps working"
+  type        = bool
+  default     = true
+}
+variable "stream_manager_dashboard_enable" {
+  description = "Serve the Traefik dashboard and the Traefik API of the Stream Manager. They have no login. false - they return 404"
+  type        = bool
+  default     = true
 }
 variable "stream_manager_testbed_version" {
   description = "value to set the version for Stream Manager 2.0 Testbed (Optional) - if not set it will use version from stream_manager_version variable"
