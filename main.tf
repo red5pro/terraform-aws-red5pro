@@ -1320,8 +1320,9 @@ resource "aws_instance" "red5pro_sm" {
   iam_instance_profile = aws_iam_instance_profile.stream_manager_terraform_profile[0].name
 
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+    http_endpoint               = "enabled"
+    http_tokens                 = "required" # Enforce IMDSv2, disable IMDSv1
+    http_put_response_hop_limit = 1          # No IMDSv2 token for containers on Docker bridge networks
   }
 
   root_block_device {
@@ -1472,8 +1473,9 @@ resource "aws_launch_template" "red5pro_sm_lt" {
   }
 
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required" # Enforce IMDSv2, disable IMDSv1
+    http_endpoint               = "enabled"
+    http_tokens                 = "required" # Enforce IMDSv2, disable IMDSv1
+    http_put_response_hop_limit = 1          # No IMDSv2 token for containers on Docker bridge networks
   }
 
   network_interfaces {
