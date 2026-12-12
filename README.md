@@ -655,6 +655,12 @@ output "module_output" {
 > - WebRTC broadcast does not work in WEB browsers without an HTTPS (SSL) certificate.
 > - To activate HTTPS/SSL, you need to add a DNS A record for the public IP address of your Red5 Pro server or Stream Manager 2.0.
 
+## Instance metadata protection
+
+- Stream Manager instances and the autoscale launch template require IMDSv2 with a hop limit of `1`.
+- The Stream Manager installs `red5-block-imds.service`. It adds a `DOCKER-USER` iptables rule that drops traffic from containers on Docker bridge networks to `169.254.169.254:80`. The host and `as-terraform`, which runs in the host network and uses the instance role, keep access. `sm.service` does not start without this rule.
+- Existing deployments: the next `terraform apply` sets the hop limit in place on the `cluster` Stream Manager and creates a new launch template version for `autoscale`. The container rule applies only to Stream Managers created by a new deployment.
+
 ## Red5 AI Skills
 
 Use the **Red5 AI skills** to help your AI coding assistant build real-time video applications with Red5 Pro and Red5 Cloud, with guidance grounded in Red5 documentation. [Download the skill from GitHub](https://github.com/red5pro/red5pro-skills) or install it by running `npx red5pro-skills` in your terminal.
