@@ -44,6 +44,12 @@ config_red5pro_coturn(){
 
         sed -i -e "s|$stun_address|$stun_address_new|" "$RED5_HOME/conf/network.properties"
 
+        # Not there with NODE_WEB_PAGES_HIDE=true
+        if [ ! -f "$RED5_HOME/webapps/webrtcexamples/script/testbed-config.js" ]; then
+            log_i "No webrtcexamples webapp, skip its Coturn address"
+            return
+        fi
+
         log_i "Config Coturn address: $RED5_HOME/webapps/webrtcexamples/script/testbed-config.js"
         stun_google_address='stun:stun2.l.google.com:19302'
         stun_google_address_new="${COTURN_ADDRESS}"

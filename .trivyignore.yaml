@@ -1,22 +1,12 @@
 # Accepted HIGH/CRITICAL trivy findings. New findings fail the SAST job.
 # Remove an entry once it is fixed.
 misconfigurations:
-  # Instances do not require IMDSv2 session tokens.
-  - id: AWS-0028
-    paths:
-      - "main.tf"
-  # Root and data volumes are not encrypted.
+  # Root volumes are not encrypted by default, see ebs_encrypted.
   - id: AWS-0131
     paths:
       - "main.tf"
-  # Load balancer: internet-facing, HTTP listener, invalid headers not dropped.
-  - id: AWS-0052
-    paths:
-      - "main.tf"
+  # Load balancer is internet-facing, it fronts the Stream Manager.
   - id: AWS-0053
-    paths:
-      - "main.tf"
-  - id: AWS-0054
     paths:
       - "main.tf"
   # Security groups open streaming, API and SSH ports and allow all egress.
