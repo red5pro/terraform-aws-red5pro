@@ -1,7 +1,7 @@
 [Unit]
 Description=Stream Manager 2.0
-Requires=docker.service
-After=docker.service
+Requires=docker.service red5-block-imds.service
+After=docker.service red5-block-imds.service
 StartLimitIntervalSec=60
 
 [Service]

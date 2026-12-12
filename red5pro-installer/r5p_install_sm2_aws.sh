@@ -157,6 +157,15 @@ config_sm() {
         exit 1
     fi
 
+    log_i "Install red5-block-imds.service"
+    if ! cp "$CURRENT_DIRECTORY/red5-block-imds.service" /etc/systemd/system/red5-block-imds.service ||
+        ! systemctl daemon-reload ||
+        ! systemctl enable --now red5-block-imds.service ||
+        ! iptables -w -C DOCKER-USER -d 169.254.169.254/32 -p tcp -m tcp --dport 80 -j DROP; then
+        log_e "Failed to block container access to the cloud metadata service"
+        exit 1
+    fi
+
     log_i "Copy update_run.sh file to $CURRENT_DIRECTORY/update_run.sh"
     if [ -f "$CURRENT_DIRECTORY/update_run.sh" ]; then
         mkdir -p "$SM_HOME/scripts"
