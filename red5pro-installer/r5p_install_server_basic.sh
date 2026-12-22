@@ -18,6 +18,7 @@ PACKAGES_2204=(libva2 libva-drm2 libva-x11-2 libde265-0)
 JDK_8=(openjdk-8-jre-headless)
 JDK_11=(openjdk-11-jdk)
 JDK_21=(openjdk-21-jdk)
+JDK_25=(openjdk-25-jdk)
 
 log_i() {
     log
@@ -71,6 +72,9 @@ check_linux_and_java_versions() {
         elif grep -q "java-21-openjdk-amd64" "$red5pro_service_file"; then
             log_i "Found required JAVA version: java-21-openjdk-amd64"
             jdk_version="jdk21"
+        elif grep -q "java-25-openjdk-amd64" "$red5pro_service_file"; then
+            log_i "Found required JAVA version: java-25-openjdk-amd64"
+            jdk_version="jdk25"
         else
             log_e "Not found JAVA version in the file $red5pro_service_file"
             exit 1
@@ -118,6 +122,8 @@ check_linux_and_java_versions() {
         jdk11) PACKAGES=("${PACKAGES_2204[@]}" "${JDK_11[@]}") ;;
         jdk21)
             PACKAGES=("${PACKAGES_2204[@]}" "${JDK_21[@]}") ;;
+        jdk25)
+            PACKAGES=("${PACKAGES_2204[@]}" "${JDK_25[@]}") ;;
         *)
             log_e "JDK version is not supported $jdk_version"
             exit 1
