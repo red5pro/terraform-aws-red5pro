@@ -188,6 +188,12 @@ config_sm() {
         mkdir -p "$SM_HOME/certs"
     fi
 
+    log_i "Set owner of the key files to 10001:10001, the user of the Stream Manager containers"
+    if ! chown 10001:10001 "$SM_HOME"/keys/*; then
+        log_e "Failed to set owner of the key files in $SM_HOME/keys"
+        exit 1
+    fi
+
     log_i "Copy docker-compose.yml"
     if [ -f "$CURRENT_DIRECTORY/docker-compose.yml" ]; then
         cp "$CURRENT_DIRECTORY/docker-compose.yml" "$SM_HOME/"
