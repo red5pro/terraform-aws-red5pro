@@ -420,7 +420,10 @@ services:
       traefik.enable: true
       traefik.http.routers.asconference.rule: PathPrefix(`/as/v1/conference`)
       traefik.http.routers.asconference.entrypoints: web
-      traefik.http.routers.asconference.middlewares: strip-asconference@docker
+      traefik.http.routers.asconference.middlewares: asconference-host@docker,strip-asconference@docker
+      traefik.http.middlewares.asconference-host.headers.customrequestheaders.Host: ${TRAEFIK_HOST:-localhost}
+      traefik.http.middlewares.asconference-host.headers.customrequestheaders.X-Forwarded-Host: ${TRAEFIK_HOST:-localhost}
+      traefik.http.middlewares.asconference-host.headers.customrequestheaders.Forwarded: ""
       traefik.http.middlewares.strip-asconference.stripprefix.prefixes: /as/v1/
       traefik.http.middlewares.strip-asconference.stripprefix.forceSlash: false
     logging: *logging-config
